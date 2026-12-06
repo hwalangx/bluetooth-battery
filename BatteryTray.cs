@@ -17,6 +17,7 @@ namespace BluetoothBattery
         private const uint SetVersion = 4;
         private const int OpenPreviewEvent = 0x406;
         private const int ClosePreviewEvent = 0x407;
+        private const int MouseMoveEvent = 0x0200;
         private const int ContextMenuEvent = 0x007B;
         private const int SelectEvent = 0x400;
         private const int KeySelectEvent = 0x401;
@@ -28,9 +29,11 @@ namespace BluetoothBattery
         private readonly Action recoverWindow;
         private readonly Action<Point, Rectangle> showPreview;
         private readonly Action hidePreview;
+        private readonly Timer pendingHover = new Timer { Interval = 350 };
+        private Point lastIconPointer;
         private bool registered;
 
-        public BatteryTray(Icon icon, Action openWindow, Action exit, Action recoverWindow,
+        public BatteryTray(Icon icon, Action openWindow, Action openSettings, Action exit, Action recoverWindow,
             Action<Point, Rectangle> showPreview, Action hidePreview)
         {
             this.icon = new Icon(icon, SystemInformation.SmallIconSize);
@@ -40,12 +43,21 @@ namespace BluetoothBattery
             this.hidePreview = hidePreview;
             menu = new ContextMenuStrip();
             menu.Items.Add("블루투스 배터리 열기", null, (sender, args) => openWindow());
+            menu.Items.Add("설정", null, (sender, args) => openSettings());
             menu.Items.Add("종료", null, (sender, args) => exit());
             menu.Closed += (sender, args) =>
             {
                 if (registered && args.CloseReason == ToolStripDropDownCloseReason.Keyboard)
                     Send(ReturnFocus, CreateData());
                 PostMessageW(Handle, 0, IntPtr.Zero, IntPtr.Zero);
+            };
+            pendingHover.Tick += (sender, args) =>
+            {
+                pendingHover.Stop();
+                Point pointer = Cursor.Position;
+                Rectangle bounds = ResolveHoverBounds(lastIconPointer, GetIconBounds(), SystemInformation.SmallIconSize);
+                if (!menu.Visible && bounds.Contains(pointer))
+                    showPreview(pointer, bounds);
             };
             CreateHandle(new CreateParams { Caption = "Bluetooth Battery notification area" });
         }
@@ -100,7 +112,7 @@ namespace BluetoothBattery
             if (TaskbarCreated != 0 && message.Msg == TaskbarCreated)
             {
                 registered = false;
-                hidePreview();
+                DismissPreview();
                 if (!EnsureRegistered())
                     recoverWindow();
             }
@@ -112,26 +124,33 @@ namespace BluetoothBattery
 
                 switch ((int)(callback & 0xFFFF))
                 {
-                    case OpenPreviewEvent:
-                        long packedPoint = message.WParam.ToInt64();
-                        var anchor = new Point(unchecked((short)packedPoint), unchecked((short)(packedPoint >> 16)));
+                    case MouseMoveEvent:
                         if (!menu.Visible)
                         {
-                            var bounds = GetIconBounds();
-                            showPreview(anchor, bounds.Contains(anchor) ? bounds : Rectangle.Empty);
+                            lastIconPointer = Cursor.Position;
+                            pendingHover.Start();
+                        }
+                        break;
+                    case OpenPreviewEvent:
+                        pendingHover.Stop();
+                        if (!menu.Visible)
+                        {
+                            Point cursor = Cursor.Position;
+                            showPreview(cursor, ResolveHoverBounds(cursor, GetIconBounds(), SystemInformation.SmallIconSize));
                         }
                         break;
                     case ClosePreviewEvent:
-                        hidePreview();
+                        // Explorer can send this while the pointer is still over the icon.
+                        // The popup follows the actual cursor instead of closing on this message.
                         break;
                     case SelectEvent:
                     case KeySelectEvent:
                     case NotificationClickEvent:
-                        hidePreview();
+                        DismissPreview();
                         openWindow();
                         break;
                     case ContextMenuEvent:
-                        hidePreview();
+                        DismissPreview();
                         var iconBounds = GetIconBounds();
                         var pointer = Cursor.Position;
                         // The cursor is usually still over the icon. Keyboard activation can leave it elsewhere.
@@ -144,6 +163,22 @@ namespace BluetoothBattery
                 return;
             }
             base.WndProc(ref message);
+        }
+
+        internal static Rectangle ResolveHoverBounds(Point pointer, Rectangle shellBounds, Size iconSize)
+        {
+            if (shellBounds.Contains(pointer))
+                return shellBounds;
+
+            // Overflow icons can report the chevron's bounds, rather than their visible bounds.
+            return new Rectangle(pointer.X - iconSize.Width / 2 - 2, pointer.Y - iconSize.Height / 2 - 2,
+                iconSize.Width + 4, iconSize.Height + 4);
+        }
+
+        private void DismissPreview()
+        {
+            pendingHover.Stop();
+            hidePreview();
         }
 
         private Rectangle GetIconBounds()
@@ -169,6 +204,7 @@ namespace BluetoothBattery
 
         public void Dispose()
         {
+            pendingHover.Dispose();
             menu.Dispose();
             if (registered)
                 Send(DeleteIcon, CreateData());

@@ -6,18 +6,17 @@ namespace BluetoothBattery
 {
     internal sealed class LowBatteryAlert
     {
-        public const int Threshold = 20;
-        private const int ResetThreshold = 25;
         private readonly HashSet<string> notified = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        public DeviceReading[] FindDue(IEnumerable<DeviceReading> devices)
+        public DeviceReading[] FindDue(IEnumerable<DeviceReading> devices, int threshold)
         {
+            int resetThreshold = Math.Min(100, threshold + 5);
             var due = new List<DeviceReading>();
             foreach (var device in devices.Where(device => device.ConnectionConfirmed && device.Percent.HasValue))
             {
-                if (device.Percent >= ResetThreshold)
+                if (device.Percent >= resetThreshold)
                     notified.Remove(device.Key);
-                else if (device.Percent <= Threshold && !notified.Contains(device.Key))
+                else if (device.Percent <= threshold && !notified.Contains(device.Key))
                     due.Add(device);
             }
             return due.ToArray();

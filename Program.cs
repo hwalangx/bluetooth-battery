@@ -58,31 +58,35 @@ namespace BluetoothBattery
         private readonly Font smallFont = new Font("맑은 고딕", 9);
         private readonly Font percentFont = new Font("Segoe UI", 16, FontStyle.Bold);
         private readonly bool demo;
-        private readonly Timer timer = new Timer { Interval = 30000 };
+        private readonly Timer timer = new Timer();
         private readonly Icon appIcon;
         private readonly BatteryTray tray;
         private readonly TrayPreview preview;
-        private readonly LowBatteryAlert lowBattery = new LowBatteryAlert();
-        private readonly Button refreshButton;
-        private readonly Button settingsButton;
-        private readonly ComboBox themeSelector;
+        private LowBatteryAlert lowBattery = new LowBatteryAlert();
+        private readonly AppButton refreshButton;
+        private readonly Button bluetoothSettingsButton;
         private readonly Label summary;
         private readonly Label updated;
         private readonly Panel scroller;
+        private BatterySettings settings;
         private BatteryTheme theme;
+        private SettingsDialog activeSettings;
         private BluetoothSnapshot currentSnapshot;
+        private DateTime? lastChecked;
         private FormWindowState lastWindowState;
         private string previousContent;
         private bool readingFailed;
         private bool refreshing;
         private bool restoring;
+        private bool hiddenToTray;
         private bool resourcesDisposed;
 
         public BatteryWindow(bool demo)
         {
             this.demo = demo;
-            var mode = demo ? ThemeMode.System : BatteryTheme.Load();
-            theme = BatteryTheme.Resolve(mode);
+            settings = demo ? BatterySettings.Defaults : BatterySettings.Load();
+            timer.Interval = settings.IntervalSeconds * 1000;
+            theme = BatteryTheme.Resolve(settings.Theme);
             Text = demo ? "블루투스 배터리 (예시)" : "블루투스 배터리";
             using (var image = Assembly.GetExecutingAssembly().GetManifestResourceStream("BluetoothBattery.App.ico"))
                 appIcon = new Icon(image, SystemInformation.IconSize);
@@ -120,28 +124,23 @@ namespace BluetoothBattery
             var subtitle = MakeLabel(demo ? "예시 기기 미리보기" : "기기별 배터리 잔량", normalFont, BatteryTheme.HeaderMuted,
                 ContentAlignment.MiddleLeft);
             masthead.Controls.Add(subtitle, 0, 1);
-            refreshButton = MakeButton("새로 고침", theme.ActionText, theme.Action);
+            refreshButton = new AppButton
+            {
+                Text = "새로 고침", Font = boldFont, ForeColor = theme.ActionText, BackColor = theme.Action, Margin = Padding.Empty
+            };
             refreshButton.AccessibleDescription = "배터리 정보를 다시 읽습니다. 단축키 F5.";
             refreshButton.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             refreshButton.Height = 39;
             refreshButton.Click += async (sender, args) => await RefreshReadingsAsync();
             masthead.Controls.Add(refreshButton, 1, 0);
-            themeSelector = new ComboBox
+            var preferences = new AppButton
             {
-                DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right,
-                Font = smallFont, Margin = Padding.Empty, AccessibleName = "테마",
-                FlatStyle = FlatStyle.Flat, DrawMode = DrawMode.OwnerDrawFixed
+                Text = "설정", Font = boldFont, ForeColor = Color.White, BackColor = BatteryTheme.Header,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right, Height = 32, Margin = Padding.Empty,
+                Outline = Color.FromArgb(92, 128, 155)
             };
-            themeSelector.DrawItem += DrawThemeOption;
-            themeSelector.Items.AddRange(new[] { "시스템 테마", "라이트 모드", "다크 모드" });
-            themeSelector.SelectedIndex = (int)mode;
-            themeSelector.SelectedIndexChanged += (sender, args) =>
-            {
-                if (!demo)
-                    BatteryTheme.Save((ThemeMode)themeSelector.SelectedIndex);
-                ApplyTheme();
-            };
-            masthead.Controls.Add(themeSelector, 1, 1);
+            preferences.Click += (sender, args) => OpenSettings();
+            masthead.Controls.Add(preferences, 1, 1);
             root.Controls.Add(masthead, 0, 0);
 
             summary = MakeLabel("기기 확인 중…", boldFont, theme.Ink, ContentAlignment.MiddleLeft);
@@ -164,18 +163,18 @@ namespace BluetoothBattery
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             updated = MakeLabel("", smallFont, theme.Muted, ContentAlignment.MiddleLeft);
             footer.Controls.Add(updated, 0, 0);
-            settingsButton = MakeButton("Bluetooth 설정 열기", theme.Accent, theme.Background);
-            settingsButton.Padding = new Padding(6, 0, 6, 0);
-            settingsButton.AutoSize = true;
-            settingsButton.Anchor = AnchorStyles.Right;
-            settingsButton.Height = 36;
-            settingsButton.Click += OpenBluetoothSettings;
-            footer.Controls.Add(settingsButton, 1, 0);
+            bluetoothSettingsButton = MakeButton("Bluetooth 설정 열기", theme.Accent, theme.Background);
+            bluetoothSettingsButton.Padding = new Padding(6, 0, 6, 0);
+            bluetoothSettingsButton.AutoSize = true;
+            bluetoothSettingsButton.Anchor = AnchorStyles.Right;
+            bluetoothSettingsButton.Height = 36;
+            bluetoothSettingsButton.Click += OpenBluetoothSettings;
+            footer.Controls.Add(bluetoothSettingsButton, 1, 0);
             root.Controls.Add(footer, 0, 3);
 
             preview = new TrayPreview();
-            tray = new BatteryTray(appIcon, RestoreFromTray, Close, RecoverWindow, ShowPreview, preview.Hide);
-            ApplyTheme();
+            tray = new BatteryTray(appIcon, RestoreFromTray, () => BeginInvoke(new Action(OpenSettings)),
+                Close, RecoverWindow, ShowPreview, preview.Hide);
             Resize += (sender, args) =>
             {
                 if (restoring || resourcesDisposed)
@@ -184,7 +183,10 @@ namespace BluetoothBattery
                 if (WindowState == FormWindowState.Minimized)
                 {
                     if (tray.EnsureRegistered())
+                    {
+                        hiddenToTray = true;
                         Hide();
+                    }
                 }
                 else
                 {
@@ -203,20 +205,22 @@ namespace BluetoothBattery
 
         private void ApplyTheme()
         {
-            var selectedTheme = BatteryTheme.Resolve((ThemeMode)themeSelector.SelectedIndex);
-            if (themeSelector.BackColor == selectedTheme.Surface && theme == selectedTheme)
+            var selectedTheme = BatteryTheme.Resolve(settings.Theme);
+            if (theme == selectedTheme)
                 return;
 
             theme = selectedTheme;
-            BackColor = scroller.BackColor = settingsButton.BackColor = theme.Background;
+            BackColor = scroller.BackColor = bluetoothSettingsButton.BackColor = theme.Background;
             summary.ForeColor = theme.Ink;
             updated.ForeColor = theme.Muted;
-            themeSelector.ForeColor = theme.Ink;
-            themeSelector.BackColor = theme.Surface;
-            themeSelector.Invalidate();
             refreshButton.ForeColor = theme.ActionText;
             refreshButton.BackColor = theme.Action;
-            settingsButton.ForeColor = theme.Accent;
+            bluetoothSettingsButton.ForeColor = theme.Accent;
+            Rerender();
+        }
+
+        private void Rerender()
+        {
             previousContent = null;
             if (readingFailed)
                 ShowReadError();
@@ -225,20 +229,47 @@ namespace BluetoothBattery
             UpdatePreview();
         }
 
-        private void DrawThemeOption(object sender, DrawItemEventArgs args)
+        private void OpenSettings()
         {
-            if (args.Index < 0)
+            if (resourcesDisposed)
                 return;
+            if (activeSettings != null)
+            {
+                activeSettings.Activate();
+                return;
+            }
 
-            bool highlighted = (args.State & DrawItemState.Selected) != 0
-                && (args.State & DrawItemState.ComboBoxEdit) == 0;
-            Color background = highlighted ? theme.Action : theme.Surface;
-            Color foreground = highlighted ? theme.ActionText : theme.Ink;
-            using (var fill = new SolidBrush(background))
-                args.Graphics.FillRectangle(fill, args.Bounds);
-            TextRenderer.DrawText(args.Graphics, themeSelector.Items[args.Index].ToString(), smallFont, args.Bounds,
-                foreground, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
-            args.DrawFocusRectangle();
+            RestoreFromTray();
+            using (var dialog = new SettingsDialog(settings))
+            {
+                activeSettings = dialog;
+                try
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        ApplySettings(dialog.SelectedSettings);
+                }
+                finally
+                {
+                    activeSettings = null;
+                }
+            }
+        }
+
+        private void ApplySettings(BatterySettings selected)
+        {
+            bool thresholdChanged = settings.AlertThreshold != selected.AlertThreshold;
+            bool saveFailed = !demo && !selected.Save();
+            settings = selected;
+            timer.Interval = settings.IntervalSeconds * 1000;
+            if (thresholdChanged)
+                lowBattery = new LowBatteryAlert();
+            var oldTheme = theme;
+            ApplyTheme();
+            if (oldTheme == theme && thresholdChanged)
+                Rerender();
+            UpdateStatusText();
+            if (saveFailed)
+                MessageBox.Show(this, "이번 실행에는 적용했지만 설정을 저장하지 못했습니다.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void RestoreFromTray()
@@ -247,9 +278,15 @@ namespace BluetoothBattery
                 return;
 
             preview.Hide();
+            if (activeSettings != null)
+            {
+                activeSettings.Activate();
+                return;
+            }
             restoring = true;
             try
             {
+                hiddenToTray = false;
                 if (!Visible)
                     Show();
                 if (WindowState != lastWindowState)
@@ -264,7 +301,7 @@ namespace BluetoothBattery
 
         private void RecoverWindow()
         {
-            if (!Visible && WindowState == FormWindowState.Minimized)
+            if (hiddenToTray)
                 RestoreFromTray();
         }
 
@@ -272,7 +309,7 @@ namespace BluetoothBattery
         {
             base.WndProc(ref message);
             if ((message.Msg == 0x001A || message.Msg == 0x031A) && !resourcesDisposed
-                && themeSelector != null && themeSelector.SelectedIndex == (int)ThemeMode.System)
+                && tray != null && settings.Theme == ThemeMode.System)
                 ApplyTheme();
         }
 
@@ -285,13 +322,13 @@ namespace BluetoothBattery
 
         private void ShowPreview(Point anchor, Rectangle iconBounds)
         {
-            preview.Open(anchor, iconBounds, theme, currentSnapshot, PreviewPlaceholder());
+            preview.Open(anchor, iconBounds, theme, currentSnapshot, PreviewPlaceholder(), settings.AlertThreshold);
         }
 
         private void UpdatePreview()
         {
             if (preview.Visible)
-                preview.Render(theme, currentSnapshot, PreviewPlaceholder());
+                preview.Render(theme, currentSnapshot, PreviewPlaceholder(), settings.AlertThreshold);
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -326,12 +363,12 @@ namespace BluetoothBattery
                 UpdatePreview();
                 if (!demo)
                 {
-                    var due = lowBattery.FindDue(result.Devices);
+                    var due = lowBattery.FindDue(result.Devices, settings.AlertThreshold);
                     if (tray.NotifyLowBattery(due))
                         lowBattery.MarkNotified(due);
                 }
-                updated.Text = demo ? "예시 데이터" : "최근 확인 " + DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)
-                    + "  ·  30초마다 자동 확인";
+                lastChecked = DateTime.Now;
+                UpdateStatusText();
             }
             catch (Exception)
             {
@@ -342,7 +379,7 @@ namespace BluetoothBattery
                 currentSnapshot = null;
                 ShowReadError();
                 UpdatePreview();
-                updated.Text = "새로 고침을 눌러 다시 시도할 수 있어요.";
+                UpdateStatusText();
             }
             finally
             {
@@ -350,6 +387,18 @@ namespace BluetoothBattery
                 if (!IsDisposed)
                     refreshButton.Enabled = true;
             }
+        }
+
+        private void UpdateStatusText()
+        {
+            if (readingFailed)
+                updated.Text = "새로 고침을 눌러 다시 시도할 수 있어요.";
+            else if (demo)
+                updated.Text = "예시 데이터";
+            else
+                updated.Text = (lastChecked.HasValue
+                    ? "최근 확인 " + lastChecked.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  ·  " : "")
+                    + settings.IntervalSeconds.ToString("N0", CultureInfo.CurrentCulture) + "초마다 자동 확인";
         }
 
         private void ShowReadError()
@@ -432,8 +481,10 @@ namespace BluetoothBattery
             if (device.Percent.HasValue)
             {
                 int percent = device.Percent.Value;
-                Color color = percent <= LowBatteryAlert.Threshold ? theme.Low : theme.Ink;
-                card.Controls.Add(new BatteryBar(percent, theme) { Dock = DockStyle.Fill, Margin = Padding.Empty }, 1, 0);
+                bool low = percent <= settings.AlertThreshold;
+                Color color = low ? theme.Low : theme.Ink;
+                card.Controls.Add(new BatteryBar(percent, low ? theme.Low : theme.Accent, theme.Line)
+                    { Dock = DockStyle.Fill, Margin = Padding.Empty }, 1, 0);
                 var value = MakeLabel(percent + "%", percentFont, color, ContentAlignment.MiddleRight);
                 value.AccessibleName = "배터리 잔량 " + percent + "퍼센트";
                 card.Controls.Add(value, 2, 0);
@@ -554,12 +605,14 @@ namespace BluetoothBattery
         private sealed class BatteryBar : Control
         {
             private readonly int percent;
-            private readonly BatteryTheme theme;
+            private readonly Color fillColor;
+            private readonly Color trackColor;
 
-            public BatteryBar(int percent, BatteryTheme theme)
+            public BatteryBar(int percent, Color fillColor, Color trackColor)
             {
                 this.percent = percent;
-                this.theme = theme;
+                this.fillColor = fillColor;
+                this.trackColor = trackColor;
                 SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
                 TabStop = false;
             }
@@ -569,8 +622,8 @@ namespace BluetoothBattery
                 base.OnPaint(e);
                 int height = Math.Max(5, (int)Math.Round(e.Graphics.DpiY / 96 * 7));
                 int top = (Height - height) / 2;
-                using (var track = new SolidBrush(theme.Line))
-                using (var fill = new SolidBrush(percent <= LowBatteryAlert.Threshold ? theme.Low : theme.Accent))
+                using (var track = new SolidBrush(trackColor))
+                using (var fill = new SolidBrush(fillColor))
                 {
                     e.Graphics.FillRectangle(track, 0, top, Width, height);
                     e.Graphics.FillRectangle(fill, 0, top, (int)Math.Round(Width * percent / 100.0), height);

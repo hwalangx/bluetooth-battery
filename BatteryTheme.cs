@@ -10,7 +10,6 @@ namespace BluetoothBattery
 
     internal sealed class BatteryTheme
     {
-        private const string AppKey = @"Software\BluetoothBattery";
         private const string WindowsThemeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
         internal static readonly Color Header = Color.FromArgb(17, 40, 62);
         internal static readonly Color HeaderMuted = Color.FromArgb(179, 209, 226);
@@ -55,34 +54,5 @@ namespace BluetoothBattery
             return mode == ThemeMode.Dark ? Dark : Light;
         }
 
-        public static ThemeMode Load()
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.OpenSubKey(AppKey))
-                {
-                    int? value = key == null ? null : key.GetValue("Theme") as int?;
-                    if (value >= (int)ThemeMode.System && value <= (int)ThemeMode.Dark)
-                        return (ThemeMode)value.Value;
-                }
-            }
-            catch (SecurityException) { }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
-            return ThemeMode.System;
-        }
-
-        public static void Save(ThemeMode mode)
-        {
-            try
-            {
-                using (var key = Registry.CurrentUser.CreateSubKey(AppKey))
-                    if (key != null)
-                        key.SetValue("Theme", (int)mode, RegistryValueKind.DWord);
-            }
-            catch (SecurityException) { }
-            catch (UnauthorizedAccessException) { }
-            catch (IOException) { }
-        }
     }
 }

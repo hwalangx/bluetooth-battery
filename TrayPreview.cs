@@ -10,10 +10,11 @@ namespace BluetoothBattery
         private readonly Font normal = new Font("맑은 고딕", 9);
         private readonly Font strong = new Font("맑은 고딕", 9, FontStyle.Bold);
         private readonly TableLayoutPanel rows;
-        private readonly Timer hoverTimer = new Timer { Interval = 250 };
+        private readonly Timer hoverTimer = new Timer { Interval = 90 };
         private Point anchor;
         private Rectangle iconBounds;
         private Rectangle hoverArea;
+        private int outsideTicks;
 
         public TrayPreview()
         {
@@ -28,7 +29,9 @@ namespace BluetoothBattery
             hoverTimer.Tick += (sender, args) =>
             {
                 var pointer = Cursor.Position;
-                if (!hoverArea.Contains(pointer) && !Bounds.Contains(pointer))
+                if (hoverArea.Contains(pointer) || Bounds.Contains(pointer))
+                    outsideTicks = 0;
+                else if (++outsideTicks >= 3)
                     Hide();
             };
         }
@@ -45,16 +48,27 @@ namespace BluetoothBattery
             }
         }
 
-        public void Open(Point point, Rectangle bounds, BatteryTheme theme, BluetoothSnapshot snapshot, string placeholder)
+        public void Open(Point point, Rectangle bounds, BatteryTheme theme, BluetoothSnapshot snapshot, string placeholder, int threshold)
         {
+            if (Visible)
+            {
+                if (bounds.Contains(point))
+                {
+                    outsideTicks = 0;
+                    hoverArea = bounds;
+                    hoverArea.Inflate(6, 6);
+                }
+                return;
+            }
+
             anchor = point;
             iconBounds = bounds;
-            Render(theme, snapshot, placeholder);
-            if (!Visible)
-                Show();
+            outsideTicks = 0;
+            Render(theme, snapshot, placeholder, threshold);
+            Show();
         }
 
-        public void Render(BatteryTheme theme, BluetoothSnapshot snapshot, string placeholder)
+        public void Render(BatteryTheme theme, BluetoothSnapshot snapshot, string placeholder, int threshold)
         {
             using (var graphics = CreateGraphics())
             {
@@ -64,7 +78,7 @@ namespace BluetoothBattery
                 int padding = (int)Math.Round(12 * scale);
                 int width = Math.Min(area.Width, (int)Math.Round(350 * scale));
                 int gap = (int)Math.Round(5 * scale);
-                int margin = (int)Math.Round(12 * scale);
+                int margin = (int)Math.Round(6 * scale);
                 hoverArea = iconBounds.IsEmpty ? new Rectangle(anchor, Size.Empty) : iconBounds;
                 hoverArea.Inflate(margin, margin);
                 int maxDevices = Math.Max(1, Math.Min(8, (area.Height - padding * 2) / rowHeight - 2));
@@ -91,7 +105,7 @@ namespace BluetoothBattery
                     int row = AddRow(rowHeight);
                     string name = device.Name + (device.ConnectionConfirmed ? "" : " · 연결 미확인");
                     rows.Controls.Add(MakeLabel(name, normal, theme.Ink, ContentAlignment.MiddleLeft), 0, row);
-                    bool low = device.Percent.HasValue && device.Percent.Value <= LowBatteryAlert.Threshold;
+                    bool low = device.Percent.HasValue && device.Percent.Value <= threshold;
                     string percent = device.Percent.HasValue ? device.Percent.Value + "%" : "확인 불가";
                     Color color = low ? theme.Low : device.Percent.HasValue ? theme.Ink : theme.Muted;
                     rows.Controls.Add(MakeLabel(percent, strong, color, ContentAlignment.MiddleRight), 1, row);
@@ -101,13 +115,17 @@ namespace BluetoothBattery
                 rows.ResumeLayout();
 
                 ClientSize = new Size(width - (int)Math.Round(4 * scale), rows.RowCount * rowHeight + padding * 2);
-                int x = iconBounds.IsEmpty ? anchor.X - Width / 2 : iconBounds.Left + (iconBounds.Width - Width) / 2;
-                int top = iconBounds.IsEmpty ? anchor.Y : iconBounds.Top;
-                int bottom = iconBounds.IsEmpty ? anchor.Y : iconBounds.Bottom;
-                int y = top - Height - gap >= area.Top ? top - Height - gap : bottom + gap;
-                Location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - Width)),
-                    Math.Max(area.Top, Math.Min(y, area.Bottom - Height)));
+                Location = Place(area, iconBounds, Size, gap);
             }
+        }
+
+        internal static Point Place(Rectangle workArea, Rectangle icon, Size size, int gap)
+        {
+            int x = icon.Left + (icon.Width - size.Width) / 2;
+            int above = icon.Top - size.Height - gap;
+            int y = above >= workArea.Top ? above : icon.Bottom + gap;
+            return new Point(Math.Max(workArea.Left, Math.Min(x, workArea.Right - size.Width)),
+                Math.Max(workArea.Top, Math.Min(y, workArea.Bottom - size.Height)));
         }
 
         protected override void OnVisibleChanged(EventArgs args)
