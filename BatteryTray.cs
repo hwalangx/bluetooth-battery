@@ -1,0 +1,229 @@
+using System;
+using System.Drawing;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace BluetoothBattery
+{
+    internal sealed class BatteryTray : NativeWindow, IDisposable
+    {
+        private const int CallbackMessage = 0x8001;
+        private const uint IconId = 1;
+        private const uint AddIcon = 0;
+        private const uint ModifyIcon = 1;
+        private const uint DeleteIcon = 2;
+        private const uint ReturnFocus = 3;
+        private const uint SetVersion = 4;
+        private const int OpenPreviewEvent = 0x406;
+        private const int ClosePreviewEvent = 0x407;
+        private const int ContextMenuEvent = 0x007B;
+        private const int SelectEvent = 0x400;
+        private const int KeySelectEvent = 0x401;
+        private const int NotificationClickEvent = 0x405;
+        private static readonly int TaskbarCreated = RegisterWindowMessageW("TaskbarCreated");
+        private readonly Icon icon;
+        private readonly ContextMenuStrip menu;
+        private readonly Action openWindow;
+        private readonly Action recoverWindow;
+        private readonly Action<Point, Rectangle> showPreview;
+        private readonly Action hidePreview;
+        private bool registered;
+
+        public BatteryTray(Icon icon, Action openWindow, Action exit, Action recoverWindow,
+            Action<Point, Rectangle> showPreview, Action hidePreview)
+        {
+            this.icon = new Icon(icon, SystemInformation.SmallIconSize);
+            this.openWindow = openWindow;
+            this.recoverWindow = recoverWindow;
+            this.showPreview = showPreview;
+            this.hidePreview = hidePreview;
+            menu = new ContextMenuStrip();
+            menu.Items.Add("블루투스 배터리 열기", null, (sender, args) => openWindow());
+            menu.Items.Add("종료", null, (sender, args) => exit());
+            menu.Closed += (sender, args) =>
+            {
+                if (registered && args.CloseReason == ToolStripDropDownCloseReason.Keyboard)
+                    Send(ReturnFocus, CreateData());
+                PostMessageW(Handle, 0, IntPtr.Zero, IntPtr.Zero);
+            };
+            CreateHandle(new CreateParams { Caption = "Bluetooth Battery notification area" });
+        }
+
+        public bool EnsureRegistered()
+        {
+            if (registered)
+                return true;
+
+            var data = CreateData();
+            data.Flags = 0x07; // NIF_MESSAGE | NIF_ICON | NIF_TIP
+            data.Callback = CallbackMessage;
+            data.Icon = icon.Handle;
+            data.Tooltip = "블루투스 배터리";
+            if (!Send(AddIcon, data))
+                return false;
+
+            data = CreateData();
+            data.Version = 4;
+            registered = Send(SetVersion, data);
+            if (!registered)
+                Send(DeleteIcon, CreateData());
+            return registered;
+        }
+
+        public bool NotifyLowBattery(DeviceReading[] devices)
+        {
+            if (devices.Length == 0 || !EnsureRegistered())
+                return false;
+
+            var data = CreateData();
+            data.Flags = 0x10; // NIF_INFO
+            data.InfoFlags = 2; // NIIF_WARNING
+            data.InfoTitle = "블루투스 배터리 부족";
+            data.Info = string.Join("\n", devices.Take(3).Select(device => ShortName(device.Name) + "  " + device.Percent + "%"));
+            if (devices.Length > 3)
+                data.Info += "\n외 " + (devices.Length - 3) + "개 기기";
+            return Send(ModifyIcon, data);
+        }
+
+        private static string ShortName(string name)
+        {
+            string clean = name.Replace('\r', ' ').Replace('\n', ' ');
+            if (clean.Length <= 45)
+                return clean;
+            int end = char.IsHighSurrogate(clean[43]) ? 43 : 44;
+            return clean.Substring(0, end) + "…";
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (TaskbarCreated != 0 && message.Msg == TaskbarCreated)
+            {
+                registered = false;
+                hidePreview();
+                if (!EnsureRegistered())
+                    recoverWindow();
+            }
+            else if (message.Msg == CallbackMessage)
+            {
+                long callback = message.LParam.ToInt64();
+                if (((callback >> 16) & 0xFFFF) != IconId)
+                    return;
+
+                switch ((int)(callback & 0xFFFF))
+                {
+                    case OpenPreviewEvent:
+                        long packedPoint = message.WParam.ToInt64();
+                        var anchor = new Point(unchecked((short)packedPoint), unchecked((short)(packedPoint >> 16)));
+                        if (!menu.Visible)
+                        {
+                            var bounds = GetIconBounds();
+                            showPreview(anchor, bounds.Contains(anchor) ? bounds : Rectangle.Empty);
+                        }
+                        break;
+                    case ClosePreviewEvent:
+                        hidePreview();
+                        break;
+                    case SelectEvent:
+                    case KeySelectEvent:
+                    case NotificationClickEvent:
+                        hidePreview();
+                        openWindow();
+                        break;
+                    case ContextMenuEvent:
+                        hidePreview();
+                        var iconBounds = GetIconBounds();
+                        var pointer = Cursor.Position;
+                        // The cursor is usually still over the icon. Keyboard activation can leave it elsewhere.
+                        var menuPoint = iconBounds.IsEmpty || iconBounds.Contains(pointer)
+                            ? pointer : new Point(iconBounds.Left + iconBounds.Width / 2, iconBounds.Top);
+                        SetForegroundWindow(Handle);
+                        menu.Show(menuPoint);
+                        break;
+                }
+                return;
+            }
+            base.WndProc(ref message);
+        }
+
+        private Rectangle GetIconBounds()
+        {
+            var identifier = new IconIdentifier
+            {
+                Size = (uint)Marshal.SizeOf(typeof(IconIdentifier)), Window = Handle, Id = IconId
+            };
+            NativeRectangle bounds;
+            return Shell_NotifyIconGetRect(ref identifier, out bounds) == 0
+                ? Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom) : Rectangle.Empty;
+        }
+
+        private IconData CreateData()
+        {
+            return new IconData { Size = (uint)Marshal.SizeOf(typeof(IconData)), Window = Handle, Id = IconId };
+        }
+
+        private static bool Send(uint command, IconData data)
+        {
+            return Shell_NotifyIconW(command, ref data);
+        }
+
+        public void Dispose()
+        {
+            menu.Dispose();
+            if (registered)
+                Send(DeleteIcon, CreateData());
+            registered = false;
+            DestroyHandle();
+            icon.Dispose();
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct IconData
+        {
+            public uint Size;
+            public IntPtr Window;
+            public uint Id;
+            public uint Flags;
+            public uint Callback;
+            public IntPtr Icon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Tooltip;
+            public uint State;
+            public uint StateMask;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info;
+            public uint Version;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string InfoTitle;
+            public uint InfoFlags;
+            public Guid Guid;
+            public IntPtr BalloonIcon;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IconIdentifier
+        {
+            public uint Size;
+            public IntPtr Window;
+            public uint Id;
+            public Guid Guid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRectangle
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool Shell_NotifyIconW(uint message, ref IconData data);
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        private static extern int Shell_NotifyIconGetRect(ref IconIdentifier identifier, out NativeRectangle bounds);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int RegisterWindowMessageW(string message);
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    }
+}
