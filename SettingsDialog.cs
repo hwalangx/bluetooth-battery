@@ -180,6 +180,7 @@ namespace BluetoothBattery
         {
             palette = BatteryTheme.Resolve(ChosenTheme);
             BackColor = palette.Background;
+            palette.ApplyWindowFrame(this);
             ColorControls(this);
             foreach (var choice in themeChoices)
             {
@@ -196,6 +197,13 @@ namespace BluetoothBattery
             cancel.BackColor = palette.Surface;
             cancel.Outline = palette.Line;
             cancel.Invalidate();
+        }
+
+        protected override void OnHandleCreated(EventArgs args)
+        {
+            base.OnHandleCreated(args);
+            if (palette != null)
+                palette.ApplyWindowFrame(this);
         }
 
         private void ColorControls(Control parent)

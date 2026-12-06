@@ -10,14 +10,18 @@ namespace BluetoothBattery
         private readonly Font normal = new Font("맑은 고딕", 9);
         private readonly Font strong = new Font("맑은 고딕", 9, FontStyle.Bold);
         private readonly TableLayoutPanel rows;
-        private readonly Timer hoverTimer = new Timer { Interval = 90 };
+        private readonly bool isAlert;
+        private readonly Timer lifetime;
         private Point anchor;
         private Rectangle iconBounds;
         private Rectangle hoverArea;
         private int outsideTicks;
+        public event EventHandler AlertActivated;
 
-        public TrayPreview()
+        public TrayPreview(bool isAlert = false)
         {
+            this.isAlert = isAlert;
+            lifetime = new Timer { Interval = isAlert ? 8000 : 90 };
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             ControlBox = false;
@@ -26,14 +30,22 @@ namespace BluetoothBattery
             TopMost = true;
             rows = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
             Controls.Add(rows);
-            hoverTimer.Tick += (sender, args) =>
+            if (isAlert)
             {
-                var pointer = Cursor.Position;
-                if (hoverArea.Contains(pointer) || Bounds.Contains(pointer))
-                    outsideTicks = 0;
-                else if (++outsideTicks >= 3)
-                    Hide();
-            };
+                rows.Click += OnAlertClick;
+                lifetime.Tick += (sender, args) => Hide();
+            }
+            else
+            {
+                lifetime.Tick += (sender, args) =>
+                {
+                    var pointer = Cursor.Position;
+                    if (hoverArea.Contains(pointer) || Bounds.Contains(pointer))
+                        outsideTicks = 0;
+                    else if (++outsideTicks >= 3)
+                        Hide();
+                };
+            }
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -70,19 +82,37 @@ namespace BluetoothBattery
 
         public void Render(BatteryTheme theme, BluetoothSnapshot snapshot, string placeholder, int threshold)
         {
+            RenderRows(theme, snapshot == null ? new DeviceReading[0] : snapshot.Devices, placeholder, threshold);
+        }
+
+        public void OpenAlert(Rectangle bounds, BatteryTheme theme, DeviceReading[] devices, int threshold)
+        {
+            anchor = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+            iconBounds = bounds;
+            RenderRows(theme, devices, "", threshold);
+            lifetime.Stop();
+            if (!Visible)
+                Show();
+            lifetime.Start();
+        }
+
+        private void RenderRows(BatteryTheme theme, DeviceReading[] devices, string placeholder, int threshold)
+        {
             using (var graphics = CreateGraphics())
             {
                 float scale = graphics.DpiX / 96f;
                 var area = Screen.FromPoint(anchor).WorkingArea;
-                int rowHeight = (int)Math.Round(30 * scale);
+                int headerHeight = (int)Math.Round(32 * scale);
+                int labelHeight = (int)Math.Round(25 * scale);
+                int graphHeight = (int)Math.Round(15 * scale);
+                int rowHeight = labelHeight + graphHeight;
                 int padding = (int)Math.Round(12 * scale);
                 int width = Math.Min(area.Width, (int)Math.Round(350 * scale));
                 int gap = (int)Math.Round(5 * scale);
                 int margin = (int)Math.Round(6 * scale);
                 hoverArea = iconBounds.IsEmpty ? new Rectangle(anchor, Size.Empty) : iconBounds;
                 hoverArea.Inflate(margin, margin);
-                int maxDevices = Math.Max(1, Math.Min(8, (area.Height - padding * 2) / rowHeight - 2));
-                var devices = snapshot == null ? new DeviceReading[0] : snapshot.Devices;
+                int maxDevices = Math.Max(1, Math.Min(8, (area.Height - padding * 2 - headerHeight * 2) / rowHeight));
                 int hidden = Math.Max(0, devices.Length - maxDevices);
 
                 rows.SuspendLayout();
@@ -96,25 +126,38 @@ namespace BluetoothBattery
                 rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
                 int percentWidth = TextRenderer.MeasureText(graphics, "확인 불가", strong).Width + gap;
                 rows.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Math.Max(percentWidth, (int)Math.Round(72 * scale))));
-                AddFullRow("블루투스 배터리", strong, theme.Ink, rowHeight);
+                AddFullRow(isAlert ? "배터리 부족" : "블루투스 배터리", strong, isAlert ? theme.Low : theme.Ink, headerHeight);
                 if (devices.Length == 0)
-                    AddFullRow(placeholder, normal, theme.Muted, rowHeight);
+                    AddFullRow(placeholder, normal, theme.Muted, labelHeight);
 
                 foreach (var device in devices.Take(maxDevices))
                 {
-                    int row = AddRow(rowHeight);
+                    int row = AddRow(labelHeight);
                     string name = device.Name + (device.ConnectionConfirmed ? "" : " · 연결 미확인");
-                    rows.Controls.Add(MakeLabel(name, normal, theme.Ink, ContentAlignment.MiddleLeft), 0, row);
+                    AddControl(MakeLabel(name, normal, theme.Ink, ContentAlignment.MiddleLeft), 0, row);
                     bool low = device.Percent.HasValue && device.Percent.Value <= threshold;
                     string percent = device.Percent.HasValue ? device.Percent.Value + "%" : "확인 불가";
                     Color color = low ? theme.Low : device.Percent.HasValue ? theme.Ink : theme.Muted;
-                    rows.Controls.Add(MakeLabel(percent, strong, color, ContentAlignment.MiddleRight), 1, row);
+                    AddControl(MakeLabel(percent, strong, color, ContentAlignment.MiddleRight), 1, row);
+                    if (device.Percent.HasValue)
+                    {
+                        var graph = new BatteryBar(device.Percent.Value, theme, low)
+                            { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, gap) };
+                        AddControl(graph, 0, AddRow(graphHeight));
+                        rows.SetColumnSpan(graph, 2);
+                    }
+                    else
+                    {
+                        AddRow(gap);
+                    }
                 }
                 if (hidden > 0)
-                    AddFullRow("외 " + hidden + "개 · 아이콘을 눌러 전체 보기", normal, theme.Muted, rowHeight);
+                    AddFullRow("외 " + hidden + "개 · " + (isAlert ? "알림을 눌러 전체 보기" : "아이콘을 눌러 전체 보기"),
+                        normal, theme.Muted, headerHeight);
                 rows.ResumeLayout();
 
-                ClientSize = new Size(width - (int)Math.Round(4 * scale), rows.RowCount * rowHeight + padding * 2);
+                int contentHeight = (int)rows.RowStyles.Cast<RowStyle>().Sum(row => row.Height);
+                ClientSize = new Size(width - (int)Math.Round(4 * scale), contentHeight + padding * 2);
                 Location = Place(area, iconBounds, Size, gap);
             }
         }
@@ -131,7 +174,7 @@ namespace BluetoothBattery
         protected override void OnVisibleChanged(EventArgs args)
         {
             base.OnVisibleChanged(args);
-            hoverTimer.Enabled = Visible;
+            lifetime.Enabled = Visible;
         }
 
         private int AddRow(int height)
@@ -144,8 +187,26 @@ namespace BluetoothBattery
         private void AddFullRow(string text, Font font, Color color, int height)
         {
             var label = MakeLabel(text, font, color, ContentAlignment.MiddleLeft);
-            rows.Controls.Add(label, 0, AddRow(height));
+            AddControl(label, 0, AddRow(height));
             rows.SetColumnSpan(label, 2);
+        }
+
+        private void AddControl(Control control, int column, int row)
+        {
+            if (isAlert)
+            {
+                control.Cursor = Cursors.Hand;
+                control.Click += OnAlertClick;
+            }
+            rows.Controls.Add(control, column, row);
+        }
+
+        private void OnAlertClick(object sender, EventArgs args)
+        {
+            Hide();
+            var activated = AlertActivated;
+            if (activated != null)
+                activated(this, EventArgs.Empty);
         }
 
         private static Label MakeLabel(string text, Font font, Color color, ContentAlignment alignment)
@@ -160,11 +221,11 @@ namespace BluetoothBattery
         protected override void Dispose(bool disposing)
         {
             if (disposing)
-                hoverTimer.Stop();
+                lifetime.Stop();
             base.Dispose(disposing);
             if (disposing)
             {
-                hoverTimer.Dispose();
+                lifetime.Dispose();
                 normal.Dispose();
                 strong.Dispose();
             }

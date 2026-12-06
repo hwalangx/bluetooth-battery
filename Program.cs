@@ -62,9 +62,13 @@ namespace BluetoothBattery
         private readonly Icon appIcon;
         private readonly BatteryTray tray;
         private readonly TrayPreview preview;
+        private readonly TrayPreview alertPreview;
         private LowBatteryAlert lowBattery = new LowBatteryAlert();
         private readonly AppButton refreshButton;
+        private readonly AppButton preferences;
         private readonly Button bluetoothSettingsButton;
+        private readonly TableLayoutPanel masthead;
+        private readonly Label subtitle;
         private readonly Label summary;
         private readonly Label updated;
         private readonly Panel scroller;
@@ -110,10 +114,10 @@ namespace BluetoothBattery
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
             Controls.Add(root);
 
-            var masthead = new TableLayoutPanel
+            masthead = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(24, 20, 24, 15),
-                ColumnCount = 2, RowCount = 2, BackColor = BatteryTheme.Header
+                ColumnCount = 2, RowCount = 2, BackColor = theme.Header
             };
             masthead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             masthead.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 128));
@@ -121,7 +125,7 @@ namespace BluetoothBattery
             masthead.RowStyles.Add(new RowStyle(SizeType.Percent, 36));
             var title = MakeLabel("블루투스 배터리", titleFont, Color.White, ContentAlignment.MiddleLeft);
             masthead.Controls.Add(title, 0, 0);
-            var subtitle = MakeLabel(demo ? "예시 기기 미리보기" : "기기별 배터리 잔량", normalFont, BatteryTheme.HeaderMuted,
+            subtitle = MakeLabel(demo ? "예시 기기 미리보기" : "기기별 배터리 잔량", normalFont, theme.HeaderMuted,
                 ContentAlignment.MiddleLeft);
             masthead.Controls.Add(subtitle, 0, 1);
             refreshButton = new AppButton
@@ -133,11 +137,11 @@ namespace BluetoothBattery
             refreshButton.Height = 39;
             refreshButton.Click += async (sender, args) => await RefreshReadingsAsync();
             masthead.Controls.Add(refreshButton, 1, 0);
-            var preferences = new AppButton
+            preferences = new AppButton
             {
-                Text = "설정", Font = boldFont, ForeColor = Color.White, BackColor = BatteryTheme.Header,
+                Text = "설정", Font = boldFont, ForeColor = Color.White, BackColor = theme.Header,
                 Anchor = AnchorStyles.Left | AnchorStyles.Right, Height = 32, Margin = Padding.Empty,
-                Outline = Color.FromArgb(92, 128, 155)
+                Outline = theme.HeaderOutline
             };
             preferences.Click += (sender, args) => OpenSettings();
             masthead.Controls.Add(preferences, 1, 1);
@@ -173,8 +177,12 @@ namespace BluetoothBattery
             root.Controls.Add(footer, 0, 3);
 
             preview = new TrayPreview();
+            alertPreview = new TrayPreview(true);
+            alertPreview.AlertActivated += (sender, args) => RestoreFromTray();
             tray = new BatteryTray(appIcon, RestoreFromTray, () => BeginInvoke(new Action(OpenSettings)),
-                Close, RecoverWindow, ShowPreview, preview.Hide);
+                Close, RecoverWindow, ShowPreview, HideTrayPreviews);
+            HandleCreated += (sender, args) => theme.ApplyWindowFrame(this);
+            theme.ApplyWindowFrame(this);
             Resize += (sender, args) =>
             {
                 if (restoring || resourcesDisposed)
@@ -210,7 +218,12 @@ namespace BluetoothBattery
                 return;
 
             theme = selectedTheme;
+            theme.ApplyWindowFrame(this);
             BackColor = scroller.BackColor = bluetoothSettingsButton.BackColor = theme.Background;
+            masthead.BackColor = preferences.BackColor = theme.Header;
+            subtitle.ForeColor = theme.HeaderMuted;
+            preferences.Outline = theme.HeaderOutline;
+            preferences.Invalidate();
             summary.ForeColor = theme.Ink;
             updated.ForeColor = theme.Muted;
             refreshButton.ForeColor = theme.ActionText;
@@ -221,6 +234,7 @@ namespace BluetoothBattery
 
         private void Rerender()
         {
+            alertPreview.Hide();
             previousContent = null;
             if (readingFailed)
                 ShowReadError();
@@ -277,7 +291,7 @@ namespace BluetoothBattery
             if (resourcesDisposed)
                 return;
 
-            preview.Hide();
+            HideTrayPreviews();
             if (activeSettings != null)
             {
                 activeSettings.Activate();
@@ -322,7 +336,33 @@ namespace BluetoothBattery
 
         private void ShowPreview(Point anchor, Rectangle iconBounds)
         {
+            alertPreview.Hide();
             preview.Open(anchor, iconBounds, theme, currentSnapshot, PreviewPlaceholder(), settings.AlertThreshold);
+        }
+
+        private void HideTrayPreviews()
+        {
+            preview.Hide();
+            alertPreview.Hide();
+        }
+
+        private bool NotifyLowBattery(DeviceReading[] due)
+        {
+            if (due.Length == 0)
+                return false;
+
+            if (!preview.Visible && tray.CanShowGraphicalAlert())
+            {
+                var bounds = tray.GetIconBounds();
+                if (!bounds.IsEmpty)
+                {
+                    alertPreview.OpenAlert(bounds, theme, due, settings.AlertThreshold);
+                    System.Media.SystemSounds.Exclamation.Play();
+                    return true;
+                }
+            }
+
+            return tray.NotifyLowBattery(due);
         }
 
         private void UpdatePreview()
@@ -364,7 +404,7 @@ namespace BluetoothBattery
                 if (!demo)
                 {
                     var due = lowBattery.FindDue(result.Devices, settings.AlertThreshold);
-                    if (tray.NotifyLowBattery(due))
+                    if (NotifyLowBattery(due))
                         lowBattery.MarkNotified(due);
                 }
                 lastChecked = DateTime.Now;
@@ -483,7 +523,7 @@ namespace BluetoothBattery
                 int percent = device.Percent.Value;
                 bool low = percent <= settings.AlertThreshold;
                 Color color = low ? theme.Low : theme.Ink;
-                card.Controls.Add(new BatteryBar(percent, low ? theme.Low : theme.Accent, theme.Line)
+                card.Controls.Add(new BatteryBar(percent, theme, low)
                     { Dock = DockStyle.Fill, Margin = Padding.Empty }, 1, 0);
                 var value = MakeLabel(percent + "%", percentFont, color, ContentAlignment.MiddleRight);
                 value.AccessibleName = "배터리 잔량 " + percent + "퍼센트";
@@ -590,6 +630,7 @@ namespace BluetoothBattery
                 timer.Dispose();
                 tray.Dispose();
                 preview.Dispose();
+                alertPreview.Dispose();
                 base.Dispose(disposing);
                 appIcon.Dispose();
                 titleFont.Dispose();
@@ -602,33 +643,5 @@ namespace BluetoothBattery
             base.Dispose(disposing);
         }
 
-        private sealed class BatteryBar : Control
-        {
-            private readonly int percent;
-            private readonly Color fillColor;
-            private readonly Color trackColor;
-
-            public BatteryBar(int percent, Color fillColor, Color trackColor)
-            {
-                this.percent = percent;
-                this.fillColor = fillColor;
-                this.trackColor = trackColor;
-                SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-                TabStop = false;
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                base.OnPaint(e);
-                int height = Math.Max(5, (int)Math.Round(e.Graphics.DpiY / 96 * 7));
-                int top = (Height - height) / 2;
-                using (var track = new SolidBrush(trackColor))
-                using (var fill = new SolidBrush(fillColor))
-                {
-                    e.Graphics.FillRectangle(track, 0, top, Width, height);
-                    e.Graphics.FillRectangle(fill, 0, top, (int)Math.Round(Width * percent / 100.0), height);
-                }
-            }
-        }
     }
 }

@@ -90,7 +90,7 @@ namespace BluetoothBattery
 
             var data = CreateData();
             data.Flags = 0x10; // NIF_INFO
-            data.InfoFlags = 2; // NIIF_WARNING
+            data.InfoFlags = 2 | 0x80; // NIIF_WARNING | NIIF_RESPECT_QUIET_TIME
             data.InfoTitle = "블루투스 배터리 부족";
             data.Info = string.Join("\n", devices.Take(3).Select(device => ShortName(device.Name) + "  " + device.Percent + "%"));
             if (devices.Length > 3)
@@ -181,7 +181,7 @@ namespace BluetoothBattery
             hidePreview();
         }
 
-        private Rectangle GetIconBounds()
+        public Rectangle GetIconBounds()
         {
             var identifier = new IconIdentifier
             {
@@ -190,6 +190,13 @@ namespace BluetoothBattery
             NativeRectangle bounds;
             return Shell_NotifyIconGetRect(ref identifier, out bounds) == 0
                 ? Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom) : Rectangle.Empty;
+        }
+
+        public bool CanShowGraphicalAlert()
+        {
+            const int AcceptsNotifications = 5;
+            int state;
+            return registered && SHQueryUserNotificationState(out state) == 0 && state == AcceptsNotifications;
         }
 
         private IconData CreateData()
@@ -255,6 +262,8 @@ namespace BluetoothBattery
         private static extern bool Shell_NotifyIconW(uint message, ref IconData data);
         [DllImport("shell32.dll", ExactSpelling = true)]
         private static extern int Shell_NotifyIconGetRect(ref IconIdentifier identifier, out NativeRectangle bounds);
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        private static extern int SHQueryUserNotificationState(out int state);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern int RegisterWindowMessageW(string message);
         [DllImport("user32.dll", ExactSpelling = true)]
