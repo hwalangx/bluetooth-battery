@@ -65,3 +65,7 @@ To build the MSI after building the EXE, pass the WiX Toolset 3.14 binaries fold
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1 -WixBin 'C:\path\to\wix\bin'
 ```
+
+## License
+
+Bluetooth Battery is released under the [MIT License](LICENSE).

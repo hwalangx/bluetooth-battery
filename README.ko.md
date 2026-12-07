@@ -65,3 +65,7 @@ MSI를 빌드하려면 먼저 EXE를 빌드한 뒤, WiX Toolset 3.14 실행 파�
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1 -WixBin 'C:\path\to\wix\bin'
 ```
+
+## 라이선스
+
+블루투스 배터리는 [MIT 라이선스](LICENSE)로 배포합니다.
