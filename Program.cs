@@ -21,8 +21,13 @@ namespace BluetoothBattery
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            using (var context = new ApplicationContext())
             using (var form = new BatteryWindow(args.Length == 1 && args[0] == "--demo"))
-                Application.Run(form);
+            {
+                form.FormClosed += (sender, eventArgs) => context.ExitThread();
+                form.ScheduleStartup();
+                Application.Run(context);
+            }
             return 0;
         }
 
@@ -83,6 +88,7 @@ namespace BluetoothBattery
         private bool refreshing;
         private bool restoring;
         private bool hiddenToTray;
+        private bool monitoringStarted;
         private bool resourcesDisposed;
 
         public BatteryWindow(bool demo)
@@ -190,7 +196,7 @@ namespace BluetoothBattery
 
                 if (WindowState == FormWindowState.Minimized)
                 {
-                    if (tray.EnsureRegistered())
+                    if (settings.MinimizeToTray && tray.EnsureRegistered())
                     {
                         hiddenToTray = true;
                         Hide();
@@ -202,13 +208,48 @@ namespace BluetoothBattery
                 }
             };
             timer.Tick += async (sender, args) => await RefreshReadingsAsync();
-            Shown += async (sender, args) =>
+            Shown += async (sender, args) => await StartMonitoringAsync();
+        }
+
+        public void ScheduleStartup()
+        {
+            CreateHandle();
+            BeginInvoke(new Action(Start));
+        }
+
+        private async void Start()
+        {
+            if (resourcesDisposed)
+                return;
+
+            if (settings.StartInTray)
             {
-                tray.EnsureRegistered();
-                await RefreshReadingsAsync();
-                if (!IsDisposed && !demo)
-                    timer.Start();
-            };
+                for (int attempt = 0; attempt < 5 && !resourcesDisposed; attempt++)
+                {
+                    if (tray.EnsureRegistered())
+                    {
+                        hiddenToTray = true;
+                        await StartMonitoringAsync();
+                        return;
+                    }
+                    if (attempt < 4)
+                        await Task.Delay(350);
+                }
+            }
+            if (!resourcesDisposed)
+                Show();
+        }
+
+        private async Task StartMonitoringAsync()
+        {
+            if (monitoringStarted || resourcesDisposed)
+                return;
+
+            monitoringStarted = true;
+            tray.EnsureRegistered();
+            await RefreshReadingsAsync();
+            if (!resourcesDisposed && !demo)
+                timer.Start();
         }
 
         private void ApplyTheme()
@@ -254,13 +295,14 @@ namespace BluetoothBattery
             }
 
             RestoreFromTray();
-            using (var dialog = new SettingsDialog(settings))
+            bool? startup = demo ? false : StartupRegistration.ReadEnabled();
+            using (var dialog = new SettingsDialog(settings, startup))
             {
                 activeSettings = dialog;
                 try
                 {
                     if (dialog.ShowDialog(this) == DialogResult.OK)
-                        ApplySettings(dialog.SelectedSettings);
+                        ApplySettings(dialog.SelectedSettings, dialog.SelectedStartup);
                 }
                 finally
                 {
@@ -269,10 +311,12 @@ namespace BluetoothBattery
             }
         }
 
-        private void ApplySettings(BatterySettings selected)
+        private void ApplySettings(BatterySettings selected, bool? startup)
         {
             bool thresholdChanged = settings.AlertThreshold != selected.AlertThreshold;
             bool saveFailed = !demo && !selected.Save();
+            bool startupFailed = !demo && startup.HasValue
+                && !StartupRegistration.SetEnabled(startup.Value, Application.ExecutablePath);
             settings = selected;
             timer.Interval = settings.IntervalSeconds * 1000;
             if (thresholdChanged)
@@ -282,8 +326,15 @@ namespace BluetoothBattery
             if (oldTheme == theme && thresholdChanged)
                 Rerender();
             UpdateStatusText();
-            if (saveFailed)
-                MessageBox.Show(this, "이번 실행에는 적용했지만 설정을 저장하지 못했습니다.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (saveFailed || startupFailed)
+            {
+                var message = new System.Collections.Generic.List<string>();
+                if (saveFailed)
+                    message.Add("이번 실행에는 적용했지만 앱 설정을 저장하지 못했습니다.");
+                if (startupFailed)
+                    message.Add("Windows 자동 시작 설정을 변경하지 못했습니다.");
+                MessageBox.Show(this, string.Join(Environment.NewLine, message), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
 
         private void RestoreFromTray()

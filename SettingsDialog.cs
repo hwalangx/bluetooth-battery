@@ -61,6 +61,10 @@ namespace BluetoothBattery
         private readonly Font title = new Font("맑은 고딕", 20, FontStyle.Bold);
         private readonly TextBox intervalInput;
         private readonly TextBox thresholdInput;
+        private readonly CheckBox startupEnabled;
+        private readonly bool? initialStartup;
+        private readonly CheckBox minimizeToTray;
+        private readonly CheckBox startInTray;
         private readonly Label error;
         private readonly RadioButton[] themeChoices;
         private BatteryTheme palette;
@@ -69,9 +73,11 @@ namespace BluetoothBattery
         private bool fontsDisposed;
 
         public BatterySettings SelectedSettings { get; private set; }
+        public bool? SelectedStartup { get; private set; }
 
-        public SettingsDialog(BatterySettings settings)
+        public SettingsDialog(BatterySettings settings, bool? startup)
         {
+            initialStartup = startup;
             palette = BatteryTheme.Resolve(settings.Theme);
             Text = "블루투스 배터리 설정";
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -80,11 +86,16 @@ namespace BluetoothBattery
             MaximizeBox = MinimizeBox = false;
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(490, 400);
+            ClientSize = new Size(490, 528);
+            AutoScroll = true;
             Font = normal;
 
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(26, 16, 26, 20), ColumnCount = 1, RowCount = 7 };
-            foreach (int height in new[] { 48, 26, 50, 72, 72, 42, 48 })
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(26, 16, 26, 20), ColumnCount = 1, RowCount = 11
+            };
+            foreach (int height in new[] { 48, 26, 50, 72, 72, 28, 35, 35, 35, 28, 48 })
                 root.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             Controls.Add(root);
             root.Controls.Add(Label("설정", title, false), 0, 0);
@@ -111,9 +122,19 @@ namespace BluetoothBattery
 
             root.Controls.Add(NumberRow("수집 주기", "5~3,600초", "초", settings.IntervalSeconds, 4, out intervalInput), 0, 3);
             root.Controls.Add(NumberRow("배터리 알림 기준", "설정한 잔량 이하에서 알림", "%", settings.AlertThreshold, 2, out thresholdInput), 0, 4);
+            root.Controls.Add(Label("시작 및 트레이", bold, false), 0, 5);
+            startupEnabled = Option("Windows 로그인 시 자동 시작", startup == true);
+            startupEnabled.Enabled = startup.HasValue;
+            if (!startup.HasValue)
+                startupEnabled.AccessibleDescription = "Windows 자동 시작 설정을 확인할 수 없습니다.";
+            minimizeToTray = Option("최소화 시 트레이로 보내기", settings.MinimizeToTray);
+            startInTray = Option("앱 시작 시 트레이에서 시작", settings.StartInTray);
+            root.Controls.Add(startupEnabled, 0, 6);
+            root.Controls.Add(minimizeToTray, 0, 7);
+            root.Controls.Add(startInTray, 0, 8);
             error = Label("", small, false);
             error.Tag = "error";
-            root.Controls.Add(error, 0, 5);
+            root.Controls.Add(error, 0, 9);
 
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
             save = new AppButton { Text = "저장", Font = bold, Size = new Size(104, 40), Margin = Padding.Empty };
@@ -121,12 +142,23 @@ namespace BluetoothBattery
             save.Click += (sender, args) => SaveSelection();
             actions.Controls.Add(save);
             actions.Controls.Add(cancel);
-            root.Controls.Add(actions, 0, 6);
+            root.Controls.Add(actions, 0, 10);
             AcceptButton = save;
             CancelButton = cancel;
             foreach (var choice in themeChoices)
                 choice.CheckedChanged += (sender, args) => { if (((RadioButton)sender).Checked) UpdatePalette(); };
             UpdatePalette();
+        }
+
+        private CheckBox Option(string text, bool enabled)
+        {
+            return new CheckBox
+            {
+                Text = text, Checked = enabled, Dock = DockStyle.Fill, Font = normal, FlatStyle = FlatStyle.Flat,
+                CheckAlign = ContentAlignment.MiddleLeft, TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(12, 0, 0, 0), Margin = new Padding(0, 0, 0, 3),
+                Cursor = Cursors.Hand, UseVisualStyleBackColor = false
+            };
         }
 
         private ThemeMode ChosenTheme
@@ -206,13 +238,20 @@ namespace BluetoothBattery
                 palette.ApplyWindowFrame(this);
         }
 
+        protected override void OnLoad(EventArgs args)
+        {
+            base.OnLoad(args);
+            int available = (Owner == null ? Screen.FromControl(this) : Screen.FromControl(Owner)).WorkingArea.Height;
+            Height = Math.Min(Height, available);
+        }
+
         private void ColorControls(Control parent)
         {
             foreach (Control control in parent.Controls)
             {
-                if (Equals(control.Tag, "input") || control is TextBox)
+                if (Equals(control.Tag, "input") || control is TextBox || control is CheckBox)
                     control.BackColor = palette.Surface;
-                if (control is Label || control is TextBox)
+                if (control is Label || control is TextBox || control is CheckBox)
                     control.ForeColor = Equals(control.Tag, "error") ? palette.Low :
                         Equals(control.Tag, "muted") ? palette.Muted : palette.Ink;
                 ColorControls(control);
@@ -237,7 +276,9 @@ namespace BluetoothBattery
                 thresholdInput.Focus();
                 return;
             }
-            SelectedSettings = new BatterySettings(ChosenTheme, interval, threshold);
+            SelectedSettings = new BatterySettings(ChosenTheme, interval, threshold, minimizeToTray.Checked, startInTray.Checked);
+            SelectedStartup = startupEnabled.Enabled && startupEnabled.Checked != initialStartup
+                ? (bool?)startupEnabled.Checked : null;
             DialogResult = DialogResult.OK;
         }
 
