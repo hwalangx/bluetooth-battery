@@ -2,7 +2,7 @@
 
 **English** · [한국어](README.ko.md)
 
-A Windows app that shows battery levels for connected Bluetooth devices. Low readings appear in red in the main window, tray preview, and graphical low-battery alert.
+A Bluetooth battery monitor for Windows 10 and 11. Check battery levels for headphones, mice, keyboards, and game controllers from the system tray. Set a low-battery threshold to get an alert and see affected devices in red.
 
 ## Download and run
 
