@@ -6,11 +6,12 @@ Windows에 연결된 블루투스 기기의 배터리 잔량을 확인하는 앱
 
 ## 다운로드 및 실행
 
-1. [최신 GitHub 릴리스](https://github.com/hwalangx/bluetooth-battery/releases/latest)에서 `BluetoothBattery.exe`를 내려받습니다.
-2. Windows에서 블루투스 기기를 연결한 뒤 실행 파일을 엽니다. 처음 쓰는 기기는 Windows Bluetooth 설정에서 먼저 페어링하세요.
-3. **새로 고침**을 누르거나 **F5**를 눌러 바로 잔량을 확인할 수 있습니다.
+[최신 GitHub 릴리스](https://github.com/hwalangx/bluetooth-battery/releases/latest)에서 원하는 파일을 내려받습니다.
 
-Windows 10 버전 1809 이상과 Windows 11을 지원합니다. 설치 없이 실행할 수 있습니다.
+- **MSI 설치형**은 `BluetoothBattery.msi`를 열고 **Install**을 누릅니다. 현재 Windows 계정에 설치되며 시작 메뉴에 **Bluetooth Battery**가 추가됩니다.
+- **EXE 휴대용**은 `BluetoothBattery.exe`를 바로 실행합니다.
+
+Windows에서 블루투스 기기를 연결하고 **새로 고침**이나 **F5**를 누르면 잔량을 확인할 수 있습니다. Windows 10 버전 1809 이상과 Windows 11을 지원합니다.
 
 ## 앱 화면
 
@@ -26,7 +27,7 @@ Windows 10 버전 1809 이상과 Windows 11을 지원합니다. 설치 없이 �
 
 ### 설정
 
-![화면 테마, 수집 주기, 배터리 알림 기준, 자동 시작과 트레이 옵션을 설정하는 화면](docs/images/settings.png)
+![화면 테마, 언어, 수집 주기, 배터리 알림 기준, 자동 시작과 트레이 옵션을 설정하는 화면](docs/images/settings.png)
 
 ## 설정과 트레이 동작
 
@@ -34,6 +35,7 @@ Windows 10 버전 1809 이상과 Windows 11을 지원합니다. 설치 없이 �
 
 | 설정 | 선택 항목 | 기본값 |
 | --- | --- | --- |
+| 언어 | 영어, 한국어, 일본어, 독일어 | 지원하는 Windows 표시 언어, 그 외에는 영어 |
 | 화면 테마 | 시스템, 라이트, 다크 | 시스템 |
 | 수집 주기 | 5~3,600초 | 30초 |
 | 배터리 알림 기준 | 1~99% | 20% |
@@ -57,3 +59,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 예시 기기를 보려면 `.\BluetoothBattery.exe --demo`로 실행하세요.
+
+MSI를 빌드하려면 먼저 EXE를 빌드한 뒤, WiX Toolset 3.14 실행 파일이 들어 있는 폴더를 지정하세요. [WiX Toolset 바이너리](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm)
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1 -WixBin 'C:\path\to\wix\bin'
+```

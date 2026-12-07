@@ -29,11 +29,12 @@ namespace BluetoothBattery
         private readonly Action recoverWindow;
         private readonly Action<Point, Rectangle> showPreview;
         private readonly Action hidePreview;
+        private UiText text;
         private readonly Timer pendingHover = new Timer { Interval = 350 };
         private Point lastIconPointer;
         private bool registered;
 
-        public BatteryTray(Icon icon, Action openWindow, Action openSettings, Action exit, Action recoverWindow,
+        public BatteryTray(Icon icon, UiText text, Action openWindow, Action openSettings, Action exit, Action recoverWindow,
             Action<Point, Rectangle> showPreview, Action hidePreview)
         {
             this.icon = new Icon(icon, SystemInformation.SmallIconSize);
@@ -42,9 +43,10 @@ namespace BluetoothBattery
             this.showPreview = showPreview;
             this.hidePreview = hidePreview;
             menu = new ContextMenuStrip();
-            menu.Items.Add("블루투스 배터리 열기", null, (sender, args) => openWindow());
-            menu.Items.Add("설정", null, (sender, args) => openSettings());
-            menu.Items.Add("종료", null, (sender, args) => exit());
+            menu.Items.Add(text[TextId.OpenApp], null, (sender, args) => openWindow());
+            menu.Items.Add(text[TextId.Settings], null, (sender, args) => openSettings());
+            menu.Items.Add(text[TextId.Exit], null, (sender, args) => exit());
+            this.text = text;
             menu.Closed += (sender, args) =>
             {
                 if (registered && args.CloseReason == ToolStripDropDownCloseReason.Keyboard)
@@ -71,7 +73,7 @@ namespace BluetoothBattery
             data.Flags = 0x07; // NIF_MESSAGE | NIF_ICON | NIF_TIP
             data.Callback = CallbackMessage;
             data.Icon = icon.Handle;
-            data.Tooltip = "블루투스 배터리";
+            data.Tooltip = text[TextId.App];
             if (!Send(AddIcon, data))
                 return false;
 
@@ -83,6 +85,21 @@ namespace BluetoothBattery
             return registered;
         }
 
+        public void ApplyLanguage(UiText selected)
+        {
+            text = selected;
+            menu.Items[0].Text = text[TextId.OpenApp];
+            menu.Items[1].Text = text[TextId.Settings];
+            menu.Items[2].Text = text[TextId.Exit];
+            if (registered)
+            {
+                var data = CreateData();
+                data.Flags = 0x04; // NIF_TIP
+                data.Tooltip = text[TextId.App];
+                Send(ModifyIcon, data);
+            }
+        }
+
         public bool NotifyLowBattery(DeviceReading[] devices)
         {
             if (devices.Length == 0 || !EnsureRegistered())
@@ -91,10 +108,11 @@ namespace BluetoothBattery
             var data = CreateData();
             data.Flags = 0x10; // NIF_INFO
             data.InfoFlags = 2 | 0x80; // NIIF_WARNING | NIIF_RESPECT_QUIET_TIME
-            data.InfoTitle = "블루투스 배터리 부족";
-            data.Info = string.Join("\n", devices.Take(3).Select(device => ShortName(device.Name) + "  " + device.Percent + "%"));
+            data.InfoTitle = text[TextId.LowBattery];
+            data.Info = string.Join("\n", devices.Take(3).Select(device =>
+                ShortName(text.DeviceName(device)) + "  " + text.Format(TextId.Percent, device.Percent)));
             if (devices.Length > 3)
-                data.Info += "\n외 " + (devices.Length - 3) + "개 기기";
+                data.Info += "\n" + text.Format(TextId.MoreDevices, devices.Length - 3);
             return Send(ModifyIcon, data);
         }
 

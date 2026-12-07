@@ -2,19 +2,20 @@
 
 **English** · [한국어](README.ko.md)
 
-A portable Windows app that shows battery levels for connected Bluetooth devices. Low readings appear in red in the main window, tray preview, and graphical low-battery alert.
+A Windows app that shows battery levels for connected Bluetooth devices. Low readings appear in red in the main window, tray preview, and graphical low-battery alert.
 
 ## Download and run
 
-1. Download `BluetoothBattery.exe` from the [latest GitHub release](https://github.com/hwalangx/bluetooth-battery/releases/latest).
-2. Connect a paired Bluetooth device in Windows, then open the downloaded app.
-3. Press **F5** or select **Refresh** to check battery levels immediately.
+Download a package from the [latest GitHub release](https://github.com/hwalangx/bluetooth-battery/releases/latest).
 
-Supports Windows 10 version 1809 or later and Windows 11. The app's interface is in Korean.
+- **MSI installer** — open `BluetoothBattery.msi` and select **Install**. The installer adds **Bluetooth Battery** to the Start menu and installs for your Windows user account.
+- **Portable EXE** — open `BluetoothBattery.exe` directly.
+
+Connect a paired Bluetooth device in Windows, then press **F5** or select **Refresh**. Supports Windows 10 version 1809 or later and Windows 11.
 
 ## Screenshots
 
-The app is shown in dark mode with sample devices.
+The app is shown in Korean and dark mode with sample devices.
 
 ### Main window
 
@@ -26,14 +27,15 @@ The app is shown in dark mode with sample devices.
 
 ### Settings
 
-![Settings for theme, polling, low-battery alerts, Windows sign-in, and tray behavior](docs/images/settings.png)
+![Settings for theme, language, polling, low-battery alerts, Windows sign-in, and tray behavior](docs/images/settings.png)
 
 ## Settings and tray behavior
 
-Open **설정** (Settings) in the main window or the tray icon's right-click menu.
+Open **Settings** in the main window or the tray icon's right-click menu.
 
 | Setting | Options | Default |
 | --- | --- | --- |
+| Language | English, Korean, Japanese, or German | Windows UI language if supported, otherwise English |
 | Theme | System, light, or dark | System |
 | Refresh interval | 5–3,600 seconds | 30 seconds |
 | Low-battery alert threshold | 1–99% | 20% |
@@ -57,3 +59,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 To open the app with sample devices, run `.\BluetoothBattery.exe --demo`.
+
+To build the MSI after building the EXE, pass the WiX Toolset 3.14 binaries folder to `build-installer.ps1`. [WiX Toolset binaries](https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm)
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1 -WixBin 'C:\path\to\wix\bin'
+```

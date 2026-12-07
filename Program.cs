@@ -2,7 +2,6 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -18,6 +17,8 @@ namespace BluetoothBattery
         {
             if (args.Length == 2 && args[0] == "--check")
                 return Check(args[1]);
+            if (args.Length == 1 && args[0] == "--unregister-installed-startup")
+                return StartupRegistration.RemoveForExecutable(Application.ExecutablePath) ? 0 : 1;
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -73,11 +74,13 @@ namespace BluetoothBattery
         private readonly AppButton preferences;
         private readonly Button bluetoothSettingsButton;
         private readonly TableLayoutPanel masthead;
+        private readonly Label title;
         private readonly Label subtitle;
         private readonly Label summary;
         private readonly Label updated;
         private readonly Panel scroller;
         private BatterySettings settings;
+        private UiText text;
         private BatteryTheme theme;
         private SettingsDialog activeSettings;
         private BluetoothSnapshot currentSnapshot;
@@ -95,9 +98,10 @@ namespace BluetoothBattery
         {
             this.demo = demo;
             settings = demo ? BatterySettings.Defaults : BatterySettings.Load();
+            text = new UiText(settings.Language);
             timer.Interval = settings.IntervalSeconds * 1000;
             theme = BatteryTheme.Resolve(settings.Theme);
-            Text = demo ? "블루투스 배터리 (예시)" : "블루투스 배터리";
+            Text = text[demo ? TextId.DemoTitle : TextId.App];
             using (var image = Assembly.GetExecutingAssembly().GetManifestResourceStream("BluetoothBattery.App.ico"))
                 appIcon = new Icon(image, SystemInformation.IconSize);
             Icon = appIcon;
@@ -126,26 +130,27 @@ namespace BluetoothBattery
                 ColumnCount = 2, RowCount = 2, BackColor = theme.Header
             };
             masthead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            masthead.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 128));
+            masthead.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
             masthead.RowStyles.Add(new RowStyle(SizeType.Percent, 64));
             masthead.RowStyles.Add(new RowStyle(SizeType.Percent, 36));
-            var title = MakeLabel("블루투스 배터리", titleFont, Color.White, ContentAlignment.MiddleLeft);
+            title = MakeLabel(text[TextId.App], titleFont, Color.White, ContentAlignment.MiddleLeft);
+            title.AutoEllipsis = true;
             masthead.Controls.Add(title, 0, 0);
-            subtitle = MakeLabel(demo ? "예시 기기 미리보기" : "기기별 배터리 잔량", normalFont, theme.HeaderMuted,
+            subtitle = MakeLabel(text[demo ? TextId.DemoSubtitle : TextId.Subtitle], normalFont, theme.HeaderMuted,
                 ContentAlignment.MiddleLeft);
             masthead.Controls.Add(subtitle, 0, 1);
             refreshButton = new AppButton
             {
-                Text = "새로 고침", Font = boldFont, ForeColor = theme.ActionText, BackColor = theme.Action, Margin = Padding.Empty
+                Text = text[TextId.Refresh], Font = boldFont, ForeColor = theme.ActionText, BackColor = theme.Action, Margin = Padding.Empty
             };
-            refreshButton.AccessibleDescription = "배터리 정보를 다시 읽습니다. 단축키 F5.";
+            refreshButton.AccessibleDescription = text[TextId.RefreshHelp];
             refreshButton.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             refreshButton.Height = 39;
             refreshButton.Click += async (sender, args) => await RefreshReadingsAsync();
             masthead.Controls.Add(refreshButton, 1, 0);
             preferences = new AppButton
             {
-                Text = "설정", Font = boldFont, ForeColor = Color.White, BackColor = theme.Header,
+                Text = text[TextId.Settings], Font = boldFont, ForeColor = Color.White, BackColor = theme.Header,
                 Anchor = AnchorStyles.Left | AnchorStyles.Right, Height = 32, Margin = Padding.Empty,
                 Outline = theme.HeaderOutline
             };
@@ -153,7 +158,8 @@ namespace BluetoothBattery
             masthead.Controls.Add(preferences, 1, 1);
             root.Controls.Add(masthead, 0, 0);
 
-            summary = MakeLabel("기기 확인 중…", boldFont, theme.Ink, ContentAlignment.MiddleLeft);
+            summary = MakeLabel(text[TextId.Checking], boldFont, theme.Ink, ContentAlignment.MiddleLeft);
+            summary.AutoEllipsis = true;
             summary.Padding = new Padding(24, 3, 24, 0);
             root.Controls.Add(summary, 0, 1);
 
@@ -173,7 +179,7 @@ namespace BluetoothBattery
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             updated = MakeLabel("", smallFont, theme.Muted, ContentAlignment.MiddleLeft);
             footer.Controls.Add(updated, 0, 0);
-            bluetoothSettingsButton = MakeButton("Bluetooth 설정 열기", theme.Accent, theme.Background);
+            bluetoothSettingsButton = MakeButton(text[TextId.WindowsBluetooth], theme.Accent, theme.Background);
             bluetoothSettingsButton.Padding = new Padding(6, 0, 6, 0);
             bluetoothSettingsButton.AutoSize = true;
             bluetoothSettingsButton.Anchor = AnchorStyles.Right;
@@ -185,7 +191,7 @@ namespace BluetoothBattery
             preview = new TrayPreview();
             alertPreview = new TrayPreview(true);
             alertPreview.AlertActivated += (sender, args) => RestoreFromTray();
-            tray = new BatteryTray(appIcon, RestoreFromTray, () => BeginInvoke(new Action(OpenSettings)),
+            tray = new BatteryTray(appIcon, text, RestoreFromTray, () => BeginInvoke(new Action(OpenSettings)),
                 Close, RecoverWindow, ShowPreview, HideTrayPreviews);
             HandleCreated += (sender, args) => theme.ApplyWindowFrame(this);
             theme.ApplyWindowFrame(this);
@@ -314,27 +320,47 @@ namespace BluetoothBattery
         private void ApplySettings(BatterySettings selected, bool? startup)
         {
             bool thresholdChanged = settings.AlertThreshold != selected.AlertThreshold;
+            bool languageChanged = settings.Language != selected.Language;
             bool saveFailed = !demo && !selected.Save();
             bool startupFailed = !demo && startup.HasValue
                 && !StartupRegistration.SetEnabled(startup.Value, Application.ExecutablePath);
             settings = selected;
+            if (languageChanged)
+                ApplyLanguage();
             timer.Interval = settings.IntervalSeconds * 1000;
             if (thresholdChanged)
                 lowBattery = new LowBatteryAlert();
             var oldTheme = theme;
             ApplyTheme();
-            if (oldTheme == theme && thresholdChanged)
+            if (oldTheme == theme && (thresholdChanged || languageChanged))
                 Rerender();
             UpdateStatusText();
             if (saveFailed || startupFailed)
             {
                 var message = new System.Collections.Generic.List<string>();
                 if (saveFailed)
-                    message.Add("이번 실행에는 적용했지만 앱 설정을 저장하지 못했습니다.");
+                    message.Add(text[TextId.SaveFailed]);
                 if (startupFailed)
-                    message.Add("Windows 자동 시작 설정을 변경하지 못했습니다.");
+                    message.Add(text[TextId.StartupFailed]);
                 MessageBox.Show(this, string.Join(Environment.NewLine, message), Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+        }
+
+        private void ApplyLanguage()
+        {
+            text = new UiText(settings.Language);
+            Text = text[demo ? TextId.DemoTitle : TextId.App];
+            title.Text = text[TextId.App];
+            subtitle.Text = text[demo ? TextId.DemoSubtitle : TextId.Subtitle];
+            refreshButton.Text = text[TextId.Refresh];
+            refreshButton.AccessibleDescription = text[TextId.RefreshHelp];
+            preferences.Text = text[TextId.Settings];
+            bluetoothSettingsButton.Text = text[TextId.WindowsBluetooth];
+            if (!readingFailed && currentSnapshot == null)
+                summary.Text = text[TextId.Checking];
+            if (demo && currentSnapshot != null)
+                currentSnapshot = DemoSnapshot();
+            tray.ApplyLanguage(text);
         }
 
         private void RestoreFromTray()
@@ -381,14 +407,14 @@ namespace BluetoothBattery
         private string PreviewPlaceholder()
         {
             if (readingFailed || (currentSnapshot != null && currentSnapshot.ConnectionQueryFailed && currentSnapshot.PropertyQueryFailed))
-                return "배터리 정보를 확인할 수 없어요";
-            return currentSnapshot == null ? "기기 확인 중…" : "표시할 블루투스 기기가 없어요";
+                return text[TextId.BatteryUnavailable];
+            return text[currentSnapshot == null ? TextId.Checking : TextId.NoDevices];
         }
 
         private void ShowPreview(Point anchor, Rectangle iconBounds)
         {
             alertPreview.Hide();
-            preview.Open(anchor, iconBounds, theme, currentSnapshot, PreviewPlaceholder(), settings.AlertThreshold);
+            preview.Open(anchor, iconBounds, theme, text, currentSnapshot, PreviewPlaceholder(), settings.AlertThreshold);
         }
 
         private void HideTrayPreviews()
@@ -407,7 +433,7 @@ namespace BluetoothBattery
                 var bounds = tray.GetIconBounds();
                 if (!bounds.IsEmpty)
                 {
-                    alertPreview.OpenAlert(bounds, theme, due, settings.AlertThreshold);
+                    alertPreview.OpenAlert(bounds, theme, text, due, settings.AlertThreshold);
                     System.Media.SystemSounds.Exclamation.Play();
                     return true;
                 }
@@ -419,7 +445,7 @@ namespace BluetoothBattery
         private void UpdatePreview()
         {
             if (preview.Visible)
-                preview.Render(theme, currentSnapshot, PreviewPlaceholder(), settings.AlertThreshold);
+                preview.Render(theme, text, currentSnapshot, PreviewPlaceholder(), settings.AlertThreshold);
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -483,19 +509,19 @@ namespace BluetoothBattery
         private void UpdateStatusText()
         {
             if (readingFailed)
-                updated.Text = "새로 고침을 눌러 다시 시도할 수 있어요.";
+                updated.Text = text[TextId.RefreshRetry];
             else if (demo)
-                updated.Text = "예시 데이터";
+                updated.Text = text[TextId.SampleData];
             else
                 updated.Text = (lastChecked.HasValue
-                    ? "최근 확인 " + lastChecked.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  ·  " : "")
-                    + settings.IntervalSeconds.ToString("N0", CultureInfo.CurrentCulture) + "초마다 자동 확인";
+                    ? text.Format(TextId.LastChecked, lastChecked.Value.ToString("HH:mm:ss", text.Culture)) + "  ·  " : "")
+                    + text.Format(TextId.RefreshInterval, settings.IntervalSeconds);
         }
 
         private void ShowReadError()
         {
-            summary.Text = "기기 확인 실패";
-            SetContent("error", MakeEmptyState("배터리 정보를 가져오지 못했어요", "Bluetooth 설정을 확인한 뒤 다시 시도해 주세요."));
+            summary.Text = text[TextId.ScanFailed];
+            SetContent("error", MakeEmptyState(text[TextId.BatteryUnavailable], text[TextId.BluetoothRetry]));
         }
 
         private void Render(BluetoothSnapshot snapshot)
@@ -503,22 +529,21 @@ namespace BluetoothBattery
             if (snapshot.Devices.Length == 0)
             {
                 bool unavailable = snapshot.ConnectionQueryFailed && snapshot.PropertyQueryFailed;
-                summary.Text = unavailable ? "기기 확인 실패" : "표시할 기기 0개";
+                summary.Text = text[unavailable ? TextId.ScanFailed : TextId.EmptyCount];
                 string description = unavailable
-                    ? "Bluetooth 설정을 확인한 뒤 다시 시도해 주세요."
-                    : "Windows에서 기기를 연결한 뒤 새로 고침을 눌러 주세요.";
-                string title = unavailable ? "기기 목록을 가져오지 못했어요" : "표시할 블루투스 기기가 없어요";
+                    ? text[TextId.BluetoothRetry] : text[TextId.ConnectAndRefresh];
+                string title = text[unavailable ? TextId.ListUnavailable : TextId.NoDevices];
                 SetContent(title, MakeEmptyState(title, description));
                 return;
             }
 
             int withBattery = snapshot.Devices.Count(device => device.Percent.HasValue);
             int confirmed = snapshot.Devices.Count(device => device.ConnectionConfirmed);
-            summary.Text = "연결된 기기 " + confirmed + "개  ·  잔량 표시 " + withBattery + "개";
+            summary.Text = text.Format(TextId.DeviceCounts, confirmed, withBattery);
             if (confirmed < snapshot.Devices.Length)
-                summary.Text += "  ·  연결 미확인 " + (snapshot.Devices.Length - confirmed) + "개";
+                summary.Text += "  ·  " + text.Format(TextId.UnconfirmedCount, snapshot.Devices.Length - confirmed);
 
-            string content = string.Join("\n", snapshot.Devices.Select(device => device.Name.Length + ":" + device.Name
+            string content = string.Join("\n", snapshot.Devices.Select(device => (device.Name ?? "").Length + ":" + device.Name
                 + "|" + device.Percent + "|" + device.ConnectionConfirmed));
             if (previousContent == content)
                 return;
@@ -551,9 +576,10 @@ namespace BluetoothBattery
             card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ScalePx(132)));
             separator.Controls.Add(card);
 
-            var name = MakeLabel(device.Name, boldFont, theme.Ink, ContentAlignment.MiddleLeft);
+            string deviceName = text.DeviceName(device);
+            var name = MakeLabel(deviceName, boldFont, theme.Ink, ContentAlignment.MiddleLeft);
             name.AutoEllipsis = true;
-            name.AccessibleName = device.Name;
+            name.AccessibleName = deviceName;
             if (device.ConnectionConfirmed)
             {
                 card.Controls.Add(name, 0, 0);
@@ -565,7 +591,7 @@ namespace BluetoothBattery
                 detail.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
                 name.TextAlign = ContentAlignment.BottomLeft;
                 detail.Controls.Add(name, 0, 0);
-                detail.Controls.Add(MakeLabel("Windows에 기록된 값", smallFont, theme.Muted, ContentAlignment.TopLeft), 0, 1);
+                detail.Controls.Add(MakeLabel(text[TextId.CachedReading], smallFont, theme.Muted, ContentAlignment.TopLeft), 0, 1);
                 card.Controls.Add(detail, 0, 0);
             }
 
@@ -576,13 +602,13 @@ namespace BluetoothBattery
                 Color color = low ? theme.Low : theme.Ink;
                 card.Controls.Add(new BatteryBar(percent, theme, low)
                     { Dock = DockStyle.Fill, Margin = Padding.Empty }, 1, 0);
-                var value = MakeLabel(percent + "%", percentFont, color, ContentAlignment.MiddleRight);
-                value.AccessibleName = "배터리 잔량 " + percent + "퍼센트";
+                var value = MakeLabel(text.Format(TextId.Percent, percent), percentFont, color, ContentAlignment.MiddleRight);
+                value.AccessibleName = text.Format(TextId.BatteryPercent, percent);
                 card.Controls.Add(value, 2, 0);
             }
             else
             {
-                var unknown = MakeLabel("잔량 확인 불가", smallFont, theme.Muted, ContentAlignment.MiddleRight);
+                var unknown = MakeLabel(text[TextId.UnknownCharge], smallFont, theme.Muted, ContentAlignment.MiddleRight);
                 card.Controls.Add(unknown, 2, 0);
             }
             return separator;
@@ -630,7 +656,7 @@ namespace BluetoothBattery
             }
             catch (Win32Exception)
             {
-                MessageBox.Show(this, "Windows 설정에서 Bluetooth를 검색해 주세요.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, text[TextId.OpenWindowsBluetooth], Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
 
@@ -659,16 +685,16 @@ namespace BluetoothBattery
             return button;
         }
 
-        private static BluetoothSnapshot DemoSnapshot()
+        private BluetoothSnapshot DemoSnapshot()
         {
             return new BluetoothSnapshot
             {
                 Devices = new[]
                 {
-                    new DeviceReading { Name = "무선 이어폰", Percent = 18, ConnectionConfirmed = true },
-                    new DeviceReading { Name = "블루투스 마우스", Percent = 74, ConnectionConfirmed = true },
-                    new DeviceReading { Name = "무선 키보드", Percent = 100, ConnectionConfirmed = true },
-                    new DeviceReading { Name = "게임 컨트롤러", ConnectionConfirmed = true }
+                    new DeviceReading { Name = text[TextId.DemoEarbuds], Percent = 18, ConnectionConfirmed = true },
+                    new DeviceReading { Name = text[TextId.DemoMouse], Percent = 74, ConnectionConfirmed = true },
+                    new DeviceReading { Name = text[TextId.DemoKeyboard], Percent = 100, ConnectionConfirmed = true },
+                    new DeviceReading { Name = text[TextId.DemoController], ConnectionConfirmed = true }
                 }
             };
         }

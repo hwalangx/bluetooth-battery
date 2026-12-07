@@ -13,21 +13,23 @@ namespace BluetoothBattery
         public const int MaximumIntervalSeconds = 3600;
         public const int MinimumThreshold = 1;
         public const int MaximumThreshold = 99;
-        public static readonly BatterySettings Defaults = new BatterySettings(ThemeMode.System, 30, 20, true, false);
+        public static readonly BatterySettings Defaults = new BatterySettings(ThemeMode.System, 30, 20, true, false, UiText.DefaultLanguage());
 
         public readonly ThemeMode Theme;
         public readonly int IntervalSeconds;
         public readonly int AlertThreshold;
         public readonly bool MinimizeToTray;
         public readonly bool StartInTray;
+        public readonly UiLanguage Language;
 
-        public BatterySettings(ThemeMode theme, int intervalSeconds, int alertThreshold, bool minimizeToTray, bool startInTray)
+        public BatterySettings(ThemeMode theme, int intervalSeconds, int alertThreshold, bool minimizeToTray, bool startInTray, UiLanguage language)
         {
             Theme = theme;
             IntervalSeconds = intervalSeconds;
             AlertThreshold = alertThreshold;
             MinimizeToTray = minimizeToTray;
             StartInTray = startInTray;
+            Language = language;
         }
 
         public static BatterySettings Load()
@@ -55,7 +57,7 @@ namespace BluetoothBattery
         {
             var values = (serialized ?? "").Split('|');
             int theme, interval, threshold;
-            if ((values.Length == 3 || values.Length == 5) &&
+            if ((values.Length == 3 || values.Length == 5 || values.Length == 6) &&
                 int.TryParse(values[0], NumberStyles.None, CultureInfo.InvariantCulture, out theme) &&
                 Enum.IsDefined(typeof(ThemeMode), theme) &&
                 int.TryParse(values[1], NumberStyles.None, CultureInfo.InvariantCulture, out interval) &&
@@ -64,13 +66,16 @@ namespace BluetoothBattery
                 threshold >= MinimumThreshold && threshold <= MaximumThreshold)
             {
                 bool minimize = values.Length < 5 || values[3] != "0";
-                bool startInTray = values.Length == 5 && values[4] == "1";
-                return new BatterySettings((ThemeMode)theme, interval, threshold, minimize, startInTray);
+                bool startInTray = values.Length >= 5 && values[4] == "1";
+                int language;
+                var selected = values.Length == 6 && int.TryParse(values[5], NumberStyles.None, CultureInfo.InvariantCulture, out language)
+                    && Enum.IsDefined(typeof(UiLanguage), language) ? (UiLanguage)language : Defaults.Language;
+                return new BatterySettings((ThemeMode)theme, interval, threshold, minimize, startInTray, selected);
             }
 
             return legacyTheme.HasValue && Enum.IsDefined(typeof(ThemeMode), legacyTheme.Value)
                 ? new BatterySettings((ThemeMode)legacyTheme.Value, Defaults.IntervalSeconds, Defaults.AlertThreshold,
-                    Defaults.MinimizeToTray, Defaults.StartInTray)
+                    Defaults.MinimizeToTray, Defaults.StartInTray, Defaults.Language)
                 : Defaults;
         }
 
@@ -83,8 +88,8 @@ namespace BluetoothBattery
                     if (key == null)
                         return false;
 
-                    key.SetValue("Settings", string.Format(CultureInfo.InvariantCulture, "{0}|{1}|{2}|{3}|{4}",
-                        (int)Theme, IntervalSeconds, AlertThreshold, MinimizeToTray ? 1 : 0, StartInTray ? 1 : 0),
+                    key.SetValue("Settings", string.Format(CultureInfo.InvariantCulture, "{0}|{1}|{2}|{3}|{4}|{5}",
+                        (int)Theme, IntervalSeconds, AlertThreshold, MinimizeToTray ? 1 : 0, StartInTray ? 1 : 0, (int)Language),
                         RegistryValueKind.String);
                     return true;
                 }

@@ -65,6 +65,25 @@ namespace BluetoothBattery
             }
         }
 
+        public static bool RemoveForExecutable(string executable)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    if (key != null && string.Equals(key.GetValue(ValueName) as string, "\"" + executable + "\"",
+                        StringComparison.OrdinalIgnoreCase))
+                        key.DeleteValue(ValueName, false);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (!IsRegistryError(ex))
+                    throw;
+                return false;
+            }
+        }
         private static bool IsRegistryError(Exception ex)
         {
             return ex is SecurityException || ex is UnauthorizedAccessException || ex is IOException;

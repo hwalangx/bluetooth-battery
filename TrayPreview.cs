@@ -60,7 +60,7 @@ namespace BluetoothBattery
             }
         }
 
-        public void Open(Point point, Rectangle bounds, BatteryTheme theme, BluetoothSnapshot snapshot, string placeholder, int threshold)
+        public void Open(Point point, Rectangle bounds, BatteryTheme theme, UiText text, BluetoothSnapshot snapshot, string placeholder, int threshold)
         {
             if (Visible)
             {
@@ -76,27 +76,27 @@ namespace BluetoothBattery
             anchor = point;
             iconBounds = bounds;
             outsideTicks = 0;
-            Render(theme, snapshot, placeholder, threshold);
+            Render(theme, text, snapshot, placeholder, threshold);
             Show();
         }
 
-        public void Render(BatteryTheme theme, BluetoothSnapshot snapshot, string placeholder, int threshold)
+        public void Render(BatteryTheme theme, UiText text, BluetoothSnapshot snapshot, string placeholder, int threshold)
         {
-            RenderRows(theme, snapshot == null ? new DeviceReading[0] : snapshot.Devices, placeholder, threshold);
+            RenderRows(theme, text, snapshot == null ? new DeviceReading[0] : snapshot.Devices, placeholder, threshold);
         }
 
-        public void OpenAlert(Rectangle bounds, BatteryTheme theme, DeviceReading[] devices, int threshold)
+        public void OpenAlert(Rectangle bounds, BatteryTheme theme, UiText text, DeviceReading[] devices, int threshold)
         {
             anchor = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
             iconBounds = bounds;
-            RenderRows(theme, devices, "", threshold);
+            RenderRows(theme, text, devices, "", threshold);
             lifetime.Stop();
             if (!Visible)
                 Show();
             lifetime.Start();
         }
 
-        private void RenderRows(BatteryTheme theme, DeviceReading[] devices, string placeholder, int threshold)
+        private void RenderRows(BatteryTheme theme, UiText text, DeviceReading[] devices, string placeholder, int threshold)
         {
             using (var graphics = CreateGraphics())
             {
@@ -124,19 +124,19 @@ namespace BluetoothBattery
                 rows.BackColor = theme.Surface;
                 rows.Padding = new Padding(padding);
                 rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-                int percentWidth = TextRenderer.MeasureText(graphics, "확인 불가", strong).Width + gap;
+                int percentWidth = TextRenderer.MeasureText(graphics, text[TextId.UnknownCharge], strong).Width + gap;
                 rows.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Math.Max(percentWidth, (int)Math.Round(72 * scale))));
-                AddFullRow(isAlert ? "배터리 부족" : "블루투스 배터리", strong, isAlert ? theme.Low : theme.Ink, headerHeight);
+                AddFullRow(text[isAlert ? TextId.LowBattery : TextId.App], strong, isAlert ? theme.Low : theme.Ink, headerHeight);
                 if (devices.Length == 0)
                     AddFullRow(placeholder, normal, theme.Muted, labelHeight);
 
                 foreach (var device in devices.Take(maxDevices))
                 {
                     int row = AddRow(labelHeight);
-                    string name = device.Name + (device.ConnectionConfirmed ? "" : " · 연결 미확인");
+                    string name = text.DeviceName(device) + (device.ConnectionConfirmed ? "" : " · " + text[TextId.Unconfirmed]);
                     AddControl(MakeLabel(name, normal, theme.Ink, ContentAlignment.MiddleLeft), 0, row);
                     bool low = device.Percent.HasValue && device.Percent.Value <= threshold;
-                    string percent = device.Percent.HasValue ? device.Percent.Value + "%" : "확인 불가";
+                    string percent = device.Percent.HasValue ? text.Format(TextId.Percent, device.Percent.Value) : text[TextId.UnknownCharge];
                     Color color = low ? theme.Low : device.Percent.HasValue ? theme.Ink : theme.Muted;
                     AddControl(MakeLabel(percent, strong, color, ContentAlignment.MiddleRight), 1, row);
                     if (device.Percent.HasValue)
@@ -152,7 +152,7 @@ namespace BluetoothBattery
                     }
                 }
                 if (hidden > 0)
-                    AddFullRow("외 " + hidden + "개 · " + (isAlert ? "알림을 눌러 전체 보기" : "아이콘을 눌러 전체 보기"),
+                    AddFullRow(text.Format(isAlert ? TextId.MoreInAlert : TextId.MoreInTray, hidden),
                         normal, theme.Muted, headerHeight);
                 rows.ResumeLayout();
 

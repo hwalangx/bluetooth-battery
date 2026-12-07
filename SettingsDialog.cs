@@ -67,6 +67,8 @@ namespace BluetoothBattery
         private readonly CheckBox startInTray;
         private readonly Label error;
         private readonly RadioButton[] themeChoices;
+        private readonly RadioButton[] languageChoices;
+        private readonly UiText text;
         private BatteryTheme palette;
         private readonly AppButton cancel;
         private readonly AppButton save;
@@ -79,75 +81,87 @@ namespace BluetoothBattery
         {
             initialStartup = startup;
             palette = BatteryTheme.Resolve(settings.Theme);
-            Text = "블루투스 배터리 설정";
+            text = new UiText(settings.Language);
+            Text = text[TextId.SettingsTitle];
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             MaximizeBox = MinimizeBox = false;
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(490, 528);
+            ClientSize = new Size(532, 604);
             AutoScroll = true;
             Font = normal;
 
             var root = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = new Padding(26, 16, 26, 20), ColumnCount = 1, RowCount = 11
+                Padding = new Padding(26, 16, 26, 20), ColumnCount = 1, RowCount = 13
             };
-            foreach (int height in new[] { 48, 26, 50, 72, 72, 28, 35, 35, 35, 28, 48 })
+            foreach (int height in new[] { 48, 26, 50, 26, 50, 72, 72, 28, 35, 35, 35, 28, 48 })
                 root.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             Controls.Add(root);
-            root.Controls.Add(Label("설정", title, false), 0, 0);
-            root.Controls.Add(Label("화면 테마", bold, false), 0, 1);
+            root.Controls.Add(Label(text[TextId.Settings], title, false), 0, 0);
+            root.Controls.Add(Label(text[TextId.Theme], bold, false), 0, 1);
+            root.Controls.Add(Choices(new[] { text[TextId.System], text[TextId.Light], text[TextId.Dark] },
+                (int)settings.Theme, out themeChoices), 0, 2);
+            root.Controls.Add(Label(text[TextId.Language], bold, false), 0, 3);
+            root.Controls.Add(Choices(new[] { "English", "한국어", "日本語", "Deutsch" }, (int)settings.Language, out languageChoices), 0, 4);
 
-            var themes = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 10) };
-            themeChoices = new RadioButton[3];
-            string[] themeNames = { "시스템", "라이트", "다크" };
-            for (int index = 0; index < themeNames.Length; index++)
-            {
-                themes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / themeNames.Length));
-                var choice = new RadioButton
-                {
-                    Text = themeNames[index], Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat,
-                    Font = bold, Dock = DockStyle.Fill, Margin = new Padding(0, 0, index == 2 ? 0 : 7, 0),
-                    TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, UseVisualStyleBackColor = false
-                };
-                choice.FlatAppearance.BorderSize = 1;
-                choice.Checked = index == (int)settings.Theme;
-                themeChoices[index] = choice;
-                themes.Controls.Add(choice, index, 0);
-            }
-            root.Controls.Add(themes, 0, 2);
-
-            root.Controls.Add(NumberRow("수집 주기", "5~3,600초", "초", settings.IntervalSeconds, 4, out intervalInput), 0, 3);
-            root.Controls.Add(NumberRow("배터리 알림 기준", "설정한 잔량 이하에서 알림", "%", settings.AlertThreshold, 2, out thresholdInput), 0, 4);
-            root.Controls.Add(Label("시작 및 트레이", bold, false), 0, 5);
-            startupEnabled = Option("Windows 로그인 시 자동 시작", startup == true);
+            root.Controls.Add(NumberRow(text[TextId.PollInterval], text[TextId.SecondsRange], text[TextId.SecondsUnit], settings.IntervalSeconds, 4, out intervalInput), 0, 5);
+            root.Controls.Add(NumberRow(text[TextId.AlertThreshold], text[TextId.ThresholdHint], "%", settings.AlertThreshold, 2, out thresholdInput), 0, 6);
+            root.Controls.Add(Label(text[TextId.StartupSection], bold, false), 0, 7);
+            startupEnabled = Option(text[TextId.StartupEnabled], startup == true);
             startupEnabled.Enabled = startup.HasValue;
             if (!startup.HasValue)
-                startupEnabled.AccessibleDescription = "Windows 자동 시작 설정을 확인할 수 없습니다.";
-            minimizeToTray = Option("최소화 시 트레이로 보내기", settings.MinimizeToTray);
-            startInTray = Option("앱 시작 시 트레이에서 시작", settings.StartInTray);
-            root.Controls.Add(startupEnabled, 0, 6);
-            root.Controls.Add(minimizeToTray, 0, 7);
-            root.Controls.Add(startInTray, 0, 8);
+                startupEnabled.AccessibleDescription = text[TextId.StartupUnavailable];
+            minimizeToTray = Option(text[TextId.MinimizeToTray], settings.MinimizeToTray);
+            startInTray = Option(text[TextId.StartInTray], settings.StartInTray);
+            root.Controls.Add(startupEnabled, 0, 8);
+            root.Controls.Add(minimizeToTray, 0, 9);
+            root.Controls.Add(startInTray, 0, 10);
             error = Label("", small, false);
             error.Tag = "error";
-            root.Controls.Add(error, 0, 9);
+            root.Controls.Add(error, 0, 11);
 
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-            save = new AppButton { Text = "저장", Font = bold, Size = new Size(104, 40), Margin = Padding.Empty };
-            cancel = new AppButton { Text = "취소", Font = bold, Size = new Size(96, 40), Margin = new Padding(0, 0, 8, 0), DialogResult = DialogResult.Cancel };
+            save = new AppButton { Text = text[TextId.Save], Font = bold, Size = new Size(104, 40), Margin = Padding.Empty };
+            cancel = new AppButton { Text = text[TextId.Cancel], Font = bold, Size = new Size(104, 40), Margin = new Padding(0, 0, 8, 0), DialogResult = DialogResult.Cancel };
             save.Click += (sender, args) => SaveSelection();
             actions.Controls.Add(save);
             actions.Controls.Add(cancel);
-            root.Controls.Add(actions, 0, 10);
+            root.Controls.Add(actions, 0, 12);
             AcceptButton = save;
             CancelButton = cancel;
             foreach (var choice in themeChoices)
                 choice.CheckedChanged += (sender, args) => { if (((RadioButton)sender).Checked) UpdatePalette(); };
+            foreach (var choice in languageChoices)
+                choice.CheckedChanged += (sender, args) => { if (((RadioButton)sender).Checked) PaintChoices(languageChoices); };
             UpdatePalette();
+        }
+
+        private Control Choices(string[] names, int selected, out RadioButton[] choices)
+        {
+            var row = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, ColumnCount = names.Length, RowCount = 1, Margin = new Padding(0, 0, 0, 10)
+            };
+            choices = new RadioButton[names.Length];
+            for (int index = 0; index < names.Length; index++)
+            {
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / names.Length));
+                var choice = new RadioButton
+                {
+                    Text = names[index], Appearance = Appearance.Button, FlatStyle = FlatStyle.Flat,
+                    Font = bold, Dock = DockStyle.Fill, Margin = new Padding(0, 0, index == names.Length - 1 ? 0 : 7, 0),
+                    TextAlign = ContentAlignment.MiddleCenter, Cursor = Cursors.Hand, UseVisualStyleBackColor = false,
+                    Checked = index == selected
+                };
+                choice.FlatAppearance.BorderSize = 1;
+                choices[index] = choice;
+                row.Controls.Add(choice, index, 0);
+            }
+            return row;
         }
 
         private CheckBox Option(string text, bool enabled)
@@ -214,7 +228,19 @@ namespace BluetoothBattery
             BackColor = palette.Background;
             palette.ApplyWindowFrame(this);
             ColorControls(this);
-            foreach (var choice in themeChoices)
+            PaintChoices(themeChoices);
+            PaintChoices(languageChoices);
+            save.ForeColor = palette.ActionText;
+            save.BackColor = palette.Action;
+            cancel.ForeColor = palette.Ink;
+            cancel.BackColor = palette.Surface;
+            cancel.Outline = palette.Line;
+            cancel.Invalidate();
+        }
+
+        private void PaintChoices(RadioButton[] choices)
+        {
+            foreach (var choice in choices)
             {
                 choice.BackColor = palette.Surface;
                 choice.ForeColor = choice.Checked ? palette.ActionText : palette.Ink;
@@ -223,12 +249,6 @@ namespace BluetoothBattery
                 choice.FlatAppearance.BorderColor = choice.Checked ? palette.Action : palette.Line;
                 choice.Invalidate();
             }
-            save.ForeColor = palette.ActionText;
-            save.BackColor = palette.Action;
-            cancel.ForeColor = palette.Ink;
-            cancel.BackColor = palette.Surface;
-            cancel.Outline = palette.Line;
-            cancel.Invalidate();
         }
 
         protected override void OnHandleCreated(EventArgs args)
@@ -264,19 +284,21 @@ namespace BluetoothBattery
             int threshold;
             if (!ReadNumber(intervalInput, BatterySettings.MinimumIntervalSeconds, BatterySettings.MaximumIntervalSeconds, out interval))
             {
-                error.Text = "수집 주기는 5~3,600초 사이의 정수로 입력해 주세요.";
+                error.Text = text[TextId.InvalidInterval];
                 intervalInput.SelectAll();
                 intervalInput.Focus();
                 return;
             }
             if (!ReadNumber(thresholdInput, BatterySettings.MinimumThreshold, BatterySettings.MaximumThreshold, out threshold))
             {
-                error.Text = "알림 기준은 1~99% 사이의 정수로 입력해 주세요.";
+                error.Text = text[TextId.InvalidThreshold];
                 thresholdInput.SelectAll();
                 thresholdInput.Focus();
                 return;
             }
-            SelectedSettings = new BatterySettings(ChosenTheme, interval, threshold, minimizeToTray.Checked, startInTray.Checked);
+            int selectedLanguage = Array.FindIndex(languageChoices, choice => choice.Checked);
+            var language = selectedLanguage < 0 ? UiText.DefaultLanguage() : (UiLanguage)selectedLanguage;
+            SelectedSettings = new BatterySettings(ChosenTheme, interval, threshold, minimizeToTray.Checked, startInTray.Checked, language);
             SelectedStartup = startupEnabled.Enabled && startupEnabled.Checked != initialStartup
                 ? (bool?)startupEnabled.Checked : null;
             DialogResult = DialogResult.OK;

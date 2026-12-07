@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Bluetooth Battery" Language="1033" Version="$(var.ProductVersion)"
+           Manufacturer="hwalangx" UpgradeCode="654BD378-9AA7-4F3B-BC89-77DD53AD232E">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" />
+    <MediaTemplate EmbedCab="yes" />
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Bluetooth Battery is already installed." />
+    <Icon Id="BatteryIcon" SourceFile="$(var.AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="BatteryIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/hwalangx/bluetooth-battery" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="FindPreviousInstallFolder" Root="HKCU" Key="Software\BluetoothBattery\Installer"
+                      Name="InstallFolder" Type="raw" />
+    </Property>
+    <UIRef Id="WixUI_Common" />
+    <UI>
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="14" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="11" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="UserExit" />
+      <Dialog Id="InstallReady" Width="370" Height="160" Title="[ProductName] Setup">
+        <Control Id="Heading" Type="Text" X="18" Y="17" Width="334" Height="24"
+                 Text="{\WixUI_Font_Bigger}Install Bluetooth Battery" />
+        <Control Id="Description" Type="Text" X="18" Y="49" Width="334" Height="48"
+                 Text="Install for your Windows account and add a Start menu shortcut." />
+        <Control Id="Install" Type="PushButton" X="214" Y="122" Width="65" Height="22" Default="yes" Text="Install">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="286" Y="122" Width="65" Height="22" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <InstallUISequence>
+        <Show Dialog="InstallReady" Before="ProgressDlg">NOT Installed</Show>
+      </InstallUISequence>
+    </UI>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserPrograms" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="BluetoothBattery">
+            <Component Id="Application" Guid="E82F5119-CF72-47AA-9F98-5403D513BE1C">
+              <File Id="BatteryExe" Name="BluetoothBattery.exe" Source="$(var.AppExe)">
+                <Shortcut Id="OpenBluetoothBattery" Directory="ProgramMenuFolder" Name="Bluetooth Battery"
+                          Description="Check Bluetooth battery levels" WorkingDirectory="INSTALLFOLDER"
+                          Icon="BatteryIcon" Advertise="no" />
+              </File>
+              <RemoveFolder Id="RemoveApplicationFolder" On="uninstall" />
+              <RemoveFolder Id="RemoveEmptyProgramsFolder" Directory="UserPrograms" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="Software\BluetoothBattery\Installer" Name="Installed"
+                             Type="integer" Value="1" KeyPath="yes" />
+              <RegistryValue Root="HKCU" Key="Software\BluetoothBattery\Installer" Name="InstallFolder"
+                             Type="string" Value="[INSTALLFOLDER]" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+
+    <Feature Id="BluetoothBattery" Title="Bluetooth Battery" Level="1">
+      <ComponentRef Id="Application" />
+    </Feature>
+
+    <CustomAction Id="UnregisterInstalledStartup" FileKey="BatteryExe"
+                  ExeCommand="--unregister-installed-startup" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="UnregisterInstalledStartup" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

@@ -179,7 +179,7 @@ namespace BluetoothBattery
         private static async Task<DeviceReading> ReadDeviceAsync(string key, Endpoint[] endpoints, PnpDevice[] properties)
         {
             string name = endpoints.Select(endpoint => endpoint.Device.Name)
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? "이름 없는 기기";
+                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
             var property = properties
                 .Where(p => p.Percent.HasValue && endpoints.Any(e => Matches(e, p)))
                 .OrderByDescending(p => p.IsDeviceNode)
@@ -387,7 +387,6 @@ namespace BluetoothBattery
                             Percent = percent,
                             Name = ReadString(set, ref node, FriendlyNameKey, buffer)
                                 ?? ReadString(set, ref node, DescriptionKey, buffer)
-                                ?? "이름 없는 기기"
                         };
                     }
                 }
