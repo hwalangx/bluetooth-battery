@@ -15,19 +15,19 @@ Connect a paired Bluetooth device in Windows, then press **F5** or select **Refr
 
 ## Screenshots
 
-The app is shown in Korean and dark mode with sample devices.
+The app is shown in English and dark mode with sample devices.
 
 ### Main window
 
-![Dark main window showing battery levels and a red low-battery bar](docs/images/main-window.png)
+![Dark main window showing battery levels and a red low-battery bar](docs/images/en/main-window.png)
 
 ### Tray preview
 
-![Tray preview showing battery bars and a red 18 percent reading](docs/images/tray-preview.png)
+![Tray preview showing battery bars and a red 18 percent reading](docs/images/en/tray-preview.png)
 
 ### Settings
 
-![Settings for theme, language, polling, low-battery alerts, Windows sign-in, and tray behavior](docs/images/settings.png)
+![Settings for theme, language, polling, low-battery alerts, Windows sign-in, and tray behavior](docs/images/en/settings.png)
 
 ## Settings and tray behavior
 
